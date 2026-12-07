@@ -25,24 +25,22 @@ required="${INSTALLER_REQUIRED:-false}"
 [[ "$required" == true || "$required" == false ]] || die 'INSTALLER_REQUIRED must be true or false'
 [[ -r "$rclone_config" ]] || die "No readable rclone config: $rclone_config"
 for cmd in curl jq rclone sha256sum stat flock cmp python3; do command -v "$cmd" >/dev/null || die "Missing command: $cmd"; done
-[[ -x ./swvault-admin.sh ]] || die 'Expected swvault-admin.sh alongside this script'
-[[ $# -le 1 && ( $# -eq 0 || "$1" == '--dry-run' ) ]] || die 'Usage: sudo ./installer-r2-sync.sh [--dry-run]'
+[[ -f ./swvault-admin.sh ]] || die 'Expected swvault-admin.sh alongside this script'
+[[ $# -le 1 && ( $# -eq 0 || "$1" == '--dry-run' || "$1" == '--repair' ) ]] || die 'Usage: sudo ./installer-r2-sync.sh [--dry-run|--repair]'
 dry_run=false; [[ "${1:-}" == --dry-run ]] && dry_run=true
 
 mkdir -p -m 700 "$DATA_DIR"
-exec 9>"$DATA_DIR/installer-r2-sync.lock"
+exec 9>"$DATA_DIR/production-deploy.lock"
 flock -n 9 || { echo 'Installer sync already running; exiting.'; exit 0; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 say "Checking public GitHub release $repo"
-curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 60 \
-    -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/releases?per_page=30" -o "$work/releases.json" \
-    || die 'Could not read public GitHub releases. The repository must be public; no credentials are used.'
-# The newest GitHub release might contain only server files. Select the newest release
-# carrying a complete installer set; never deploy server files from this script.
-jq -e 'type == "array"' "$work/releases.json" >/dev/null || die 'Unexpected GitHub releases response'
-jq '[.[] | select(.draft == false and .prerelease == false) | select(.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$")) | select(any(.assets[]?; .name == "manifest.json")) | select(any(.assets[]?; .name | endswith(".zip"))) | select(any(.assets[]?; .name | endswith("-Setup.exe")))] | first // {}' "$work/releases.json" > "$work/release.json"
+source "$SWVAULT_DIR/production-release.sh"
+if ! select_production_release "$repo" "$work"; then
+    say 'No verified production release yet; nothing to sync.'
+    exit 0
+fi
 version="$(jq -r '.tag_name // ""' "$work/release.json")"
 if [[ -z "$version" ]]; then
     say 'No public installer release with manifest found in the newest 30 releases; nothing to sync.'
@@ -58,7 +56,7 @@ case "$published" in
     *) die "Invite service responded HTTP $published" ;;
 esac
 [[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Unrecognized published version: $current"
-if [[ "$(printf '%s\n%s\n' "$version" "$current" | sort -V | tail -n 1)" != "$version" || "$version" == "$current" ]]; then
+if [[ "$(printf '%s\n%s\n' "$version" "$current" | sort -V | tail -n 1)" != "$version" || ( "$version" == "$current" && "${1:-}" != --repair && "${1:-}" != --dry-run ) ]]; then
     say "Already published $current, GitHub latest is $version; no change."
     exit 0
 fi
@@ -93,10 +91,15 @@ for kind in zip setup; do
     fi
 done
 # Ensure embedded ZIP version matches tag/manifest too.
-python3 - "$work/$zip" "$version" <<'PY'
+python3 - "$work/$zip" "$version" "$TEAM_FILE" <<'PY'
 import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     pkg = json.loads(z.read('swvault-package.json').decode('utf-8-sig'))
+    packaged_team = json.loads(z.read('bin/team.json').decode('utf-8-sig'))
+with open(sys.argv[3], encoding='utf-8-sig') as f:
+    live_team = json.load(f)
+if not packaged_team.get('vaultUrl') or packaged_team['vaultUrl'].rstrip('/').lower() != live_team.get('vaultUrl','').rstrip('/').lower():
+    raise SystemExit('Installer targets another vault; configure TEAM_JSON for this deployment')
 if pkg.get('version') != sys.argv[2]:
     raise SystemExit('Installer ZIP contains a different version than the manifest')
 PY
@@ -132,7 +135,7 @@ done
 say "R2 public URLs verified; now publishing $version into the existing local SWVAULT update service"
 args=(--setup "$work/$setup" --notes "Published from verified GitHub release $repo v$version")
 [[ "$required" == true ]] && args+=(--required)
-"$SWVAULT_DIR/swvault-admin.sh" publish-installer "$work/$zip" "${args[@]}" \
+bash "$SWVAULT_DIR/swvault-admin.sh" publish-installer "$work/$zip" "${args[@]}" \
     || die 'Local metadata publication failed. Previous version may remain; check /installer/latest before retrying.'
 meta="$(curl -fSsS --max-time 20 'http://127.0.0.1:3100/installer/latest')" || die 'Local publication did not respond'
 [[ "$(jq -r '.version' <<<"$meta")" == "$version" ]] || die 'Local installer version mismatch after publishing'

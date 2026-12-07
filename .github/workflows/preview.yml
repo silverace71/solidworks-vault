@@ -1,0 +1,46 @@
+name: Build main preview (artifact only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test
+        run: dotnet test SwVault.slnx -c Release
+      - name: Configure separate staging team
+        shell: pwsh
+        env:
+          PREVIEW_TEAM_JSON: ${{ vars.PREVIEW_TEAM_JSON }}
+        run: |
+          if (-not $env:PREVIEW_TEAM_JSON) { throw 'Set PREVIEW_TEAM_JSON to a separate staging vault configuration; never use production.' }
+          $team = $env:PREVIEW_TEAM_JSON | ConvertFrom-Json
+          if (-not $team.vaultUrl) { throw 'Preview team needs vaultUrl' }
+          [IO.File]::WriteAllText("$PWD\team.json", $env:PREVIEW_TEAM_JSON)
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Package preview
+        shell: pwsh
+        run: |
+          .\scripts\package.ps1 -Version "0.0.$env:GITHUB_RUN_NUMBER" -TeamConfig .\team.json
+          if (-not (Get-ChildItem dist\*-Setup.exe)) { throw 'Preview setup was not built.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-windows-do-not-publish
+          path: |
+            dist/*.zip
+            dist/*-Setup.exe
+          if-no-files-found: error
+          retention-days: 7

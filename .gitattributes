@@ -1,6 +1,38 @@
-# The server runs these on Linux straight from a release archive.
-*.sh text eol=lf
+# Default line endings
+* text=auto
+
+# Linux server and deployment scripts
 server/** text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+Dockerfile text eol=lf
+
+# Cloudflare Workers and web interface
+*.js text eol=lf
+*.json text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+
+# GitHub Actions and configuration
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Windows scripts
 *.ps1 text
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files - never convert line endings
 *.dll binary
+*.exe binary
 *.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.zip binary
+*.gz binary
+*.pdf binary
+*.sldprt binary
+*.sldasm binary
+*.slddrw binary

@@ -71,6 +71,11 @@ internal sealed class UpdateWatcher : IDisposable
             while (!_cts.IsCancellationRequested)
             {
                 await CheckAsync(userAsked: false).ConfigureAwait(false);
+                if (Environment.GetEnvironmentVariable("SWVAULT_AUTO_INSTALL") == "1" &&
+                    _agent.Profile.Name == "default" && Available != null &&
+                    (Environment.ProcessPath ?? "").StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + "\\", StringComparison.OrdinalIgnoreCase) &&
+                    !Process.GetProcessesByName("SLDWORKS").Any())
+                    BeginInstall();
                 await Task.Delay(Interval, _cts.Token).ConfigureAwait(false);
             }
         }
@@ -105,6 +110,7 @@ internal sealed class UpdateWatcher : IDisposable
         }
         catch (VaultException ex)
         {
+            Available = null;
             _agent.Log.Warn("Update check failed: " + ex.Message);
             return "Couldn't check for updates: " + ex.Message;
         }

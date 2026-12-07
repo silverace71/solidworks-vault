@@ -6,7 +6,7 @@
 // If R2 is unavailable, the original server remains a safe download fallback.
 
 // Environment variables are deployment configuration, not secrets.
-// The default values preserve the original LYNXFSAE deployment.
+// Set both variables for your own vault; missing settings use the existing origin.
 const MANIFEST_PREFIX = 'releases';
 
 function safeVersion(value) {
@@ -34,8 +34,8 @@ function directResponse(request, asset, filename, source) {
 
 export default {
   async fetch(request, env = {}) {
-    const R2_BASE = String(env.R2_PUBLIC_BASE || 'https://downloads.lynxmotorsports.racing').replace(/\/$/, '');
-    const TEAM = String(env.TEAM_SLUG || 'LYNXFSAE'); // For pre-manifest releases and download filenames.
+    const R2_BASE = String(env.R2_PUBLIC_BASE || '').replace(/\/$/, '');
+    const TEAM = String(env.TEAM_SLUG || ''); // For pre-manifest releases and download filenames.
     const url = new URL(request.url);
     if (url.pathname !== '/swvault-invites/download' || !['GET', 'HEAD'].includes(request.method)) {
       return fetch(request);
@@ -63,7 +63,7 @@ export default {
 
       const basePath = `${MANIFEST_PREFIX}/${version}/`;
       let manifest = null;
-      const manifestResponse = await fetch(`${R2_BASE}/${basePath}manifest.json`, {cf: {cacheTtl: 0}});
+      const manifestResponse = await fetch(`${R2_BASE}/${basePath}manifest.json`);
       if (manifestResponse.ok) {
         manifest = await manifestResponse.json();
         if (manifest.version !== version || manifest.schema !== 1) return origin();

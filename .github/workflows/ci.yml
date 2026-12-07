@@ -1,7 +1,7 @@
 name: CI - validate pull requests and pushes
 on:
   push:
-    branches: [main]
+    branches: [main, prod]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -23,6 +23,11 @@ jobs:
           python3 -m compileall -q server/linux/invites server/linux/r2-transfer
           python3 -m unittest discover -s tests/r2-transfer -p 'test_*.py' -v
           python3 -m unittest discover -s tests/web -p 'test_*.py' -v
+      - name: Web JavaScript and Worker tests
+        run: |
+          node --check server/linux/invites/web/app.js
+          node tests/web/fuzzy.test.js
+          node .github/cloudflare/worker.test.mjs
       - name: Validate Compose configuration
         run: |
           docker compose --env-file server/linux/.env.ci -f server/linux/docker-compose.yml config -q

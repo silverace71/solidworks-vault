@@ -3,8 +3,10 @@
 "use strict";
 
 (function () {
-  const PAGE = 200;
-  const REFRESH_MS = 60000;
+  const PAGE = 80;
+  const REFRESH_MS = 120000;
+  const CARS_MS = 600000;
+  let refreshTimer, refreshBusy = false, lastRefresh = 0, lastCars = 0, refreshFailures = 0;
 
   const state = {
     me: null,
@@ -113,7 +115,7 @@
     return `swvault://${action}?${vault}path=${encodeURIComponent(path)}`;
   }
 
-  const thumbUrl = (file, ref) => `api/thumb?path=${encodeURIComponent(file.path)}` + (ref ? `&ref=${ref}` : `&v=${encodeURIComponent((file.oid || "").slice(0, 12) + (state.index.commit || "").slice(0, 8))}`);
+  const thumbUrl = (file, ref) => `api/thumb?path=${encodeURIComponent(file.path)}&scope=${encodeURIComponent(state.me?.cacheScope || "")}` + (ref ? `&ref=${encodeURIComponent(ref)}` : file.thumbSha ? `&sha=${encodeURIComponent(file.thumbSha)}` : `&v=${encodeURIComponent((state.index.commit || "").slice(0, 8))}`);
   const downloadUrl = (path, ref, version) => `api/download?path=${encodeURIComponent(path)}` + (ref ? `&ref=${ref}&version=${version}` : "");
 
   // The formats SOLIDWORKS opens: kind -> "label:ext ext ...". Keep in step with CadFormats.cs
@@ -266,28 +268,44 @@
     return root;
   }
 
-  async function loadAll() {
-    const [index, locks] = await Promise.all([api("api/index"), api("api/locks").catch(() => ({ locks: [] }))]);
+  async function loadAll(force = false) {
+    const [index, locks] = await Promise.all([api("api/index"), api("api/locks")]);
+    const changed = !state.index || state.index.commit !== index.commit;
+    const lockChanged = JSON.stringify([...state.locks.values()]) !== JSON.stringify(locks.locks || []);
     state.locks = new Map((locks.locks || []).map(l => [(l.path || "").toLowerCase(), l]));
-    useIndex(index);
-    api("api/cars").then(c => {
-      state.cars = c.cars || [];
-      state.tree = buildTree(state.files, state.cars);
-      renderFolders();
-      if (state.selected) renderDetails();
-    }).catch(() => {});
+    if (changed) useIndex(index);
+    else if (lockChanged) refreshFields();
+    let carsChanged = false;
+    if (force || Date.now() - lastCars >= CARS_MS) {
+      try {
+        const c = await api("api/cars");
+        carsChanged = JSON.stringify(state.cars) !== JSON.stringify(c.cars || []);
+        state.cars = c.cars || [];
+        lastCars = Date.now();
+        if (carsChanged) state.tree = buildTree(state.files, state.cars);
+      } catch (e) { if (e.message === "signed out") throw e; }
+    }
+    return { changed, lockChanged, carsChanged };
   }
 
-  async function refresh() {
+  async function refresh(force = false) {
+    if (refreshBusy || $("app").hidden || (!force && (document.hidden || Date.now() - lastRefresh < REFRESH_MS * Math.min(8, 2 ** refreshFailures)))) return;
+    refreshBusy = true;
+    $("refresh").disabled = true;
+    $("refresh-state").textContent = "Refreshing vault...";
     try {
-      const commit = state.index && state.index.commit;
-      await loadAll();
-      if (state.index.commit !== commit) { state.historyFor = null; state.reviewsFor = null; }
-      runSearch(false);
-      if (state.selected) renderDetails();
+      const { changed, lockChanged, carsChanged } = await loadAll(force);
+      if (changed) { state.historyFor = null; state.reviewsFor = null; }
+      if (changed || lockChanged || carsChanged) {
+        runSearch(false);
+        if (state.selected) renderDetails();
+      }
+      refreshFailures = 0;
+      $("refresh-state").textContent = "Updated " + new Date().toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
     } catch (e) {
-      if (e.message !== "signed out") console.warn(e);
-    }
+      refreshFailures++;
+      if (e.message !== "signed out") $("refresh-state").textContent = "Refresh failed; showing last known data. Try Refresh.";
+    } finally { lastRefresh = Date.now(); refreshBusy = false; $("refresh").disabled = false; }
   }
 
   // ------------------------------------------------------------ search
@@ -335,6 +353,9 @@
     } else {
       results.sort((a, b) => b.hit.score - a.hit.score || a.file.path.length - b.file.path.length || a.file.lower.localeCompare(b.file.lower));
     }
+    const sort = $("sort").value;
+    if (sort === "name") results.sort((a,b) => a.file.name.localeCompare(b.file.name, undefined, {numeric:true,sensitivity:"base"}) || a.file.path.localeCompare(b.file.path));
+    if (sort === "recent") results.sort((a,b) => (b.file.at || "").localeCompare(a.file.at || "") || a.file.name.localeCompare(b.file.name));
     state.results = results;
     if (resetPaging) state.shown = PAGE;
     renderResults(query.isEmpty);
@@ -391,8 +412,9 @@
     }));
     const total = state.results.length;
     const where = state.folder ? ` in ${state.folder}` : "";
+    $("location-title").textContent = state.folder || "All files";
     $("summary").textContent = total === 0 ? `No matches${where}.`
-      : `${total} file${total === 1 ? "" : "s"}${where}` + (emptyQuery ? ", assemblies first" : "");
+      : `${total} file${total === 1 ? "" : "s"}${where}` + (emptyQuery && $("sort").value === "default" ? ", assemblies first" : "");
     $("clear-folder").hidden = !state.folder;
     $("clear-folder").textContent = state.folder ? "Whole vault ×" : "";
     $("more").hidden = total <= state.shown;
@@ -886,6 +908,7 @@
   // ------------------------------------------------------------ sign in, start
 
   function showSignIn(message) {
+    clearInterval(refreshTimer);
     $("app").hidden = true;
     $("signin").hidden = false;
     const error = $("signin-error");
@@ -901,13 +924,18 @@
       return;
     }
     if (!state.me || !state.me.login) { showSignIn(); return; }
+    state.index = null; state.files = []; state.byPath = new Map(); state.locks = new Map(); state.cars = []; state.historyFor = null; state.reviewsFor = null; state.leads = null;
+    $("grid").replaceChildren(); $("folders").replaceChildren(); $("details").replaceChildren();
     $("signin").hidden = true;
     $("app").hidden = false;
     $("user-name").textContent = state.me.fullName || state.me.login;
     $("accounts-toggle").hidden = !state.me.admin;
     $("summary").textContent = "Loading the vault...";
     try {
-      await loadAll();
+      lastCars = 0;
+      await loadAll(true);
+      lastRefresh = Date.now();
+      refreshFailures = 0;
     } catch (e) {
       if (e.message !== "signed out") $("summary").textContent = "Couldn't load the vault: " + e.message;
       return;
@@ -915,13 +943,14 @@
     const file = readHash();
     runSearch();
     if (file && state.byPath.has(file)) select(file, false);
-    setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+    else { state.selected = null; renderDetails(); }
+    clearInterval(refreshTimer);
+    refreshTimer = setInterval(() => refresh(), REFRESH_MS);
   }
 
   // ------------------------------------------------------------ accounts (vault admins)
 
-  const FILES_PLACEHOLDER = "Search names, part numbers, materials, notes... (typos and initials work)";
+  const FILES_PLACEHOLDER = "Search files, part numbers, materials or notes";
 
   function showAccounts(show) {
     $("accounts").hidden = !show;
@@ -957,7 +986,7 @@
       ? `Published: ${data.published.version}` + (data.published.published ? ` (${formatDate(data.published.published)})` : "") : "Nothing published yet";
     const status = $("updates-status");
     status.className = "small " + (s.state === "failed" ? "failed" : "muted");
-    status.textContent = !data.enabled ? "Automatic updates are off. To turn them on, on the server: sudo ./swvault-admin.sh auto-update on <owner>/<repository>"
+    status.textContent = data.channel === "prod" ? "Production updates are managed by Linux systemd timers. See the deployment guide." : !data.enabled ? "Automatic updates are off. To turn them on, on the server: sudo ./swvault-admin.sh auto-update on <owner>/<repository>"
       : running ? `${s.message}...`
       : s.finished ? `${s.state === "failed" ? "Last update failed" : "Last check"} ${formatDate(s.finished)}: ${s.message}`
       : s.message || "";
@@ -1094,6 +1123,28 @@
 
   function wire() {
     document.addEventListener("click", explainLink);
+    const theme = $("theme");
+    function setTheme(value) {
+      if (!["dark", "blackout", "light"].includes(value)) value = "dark";
+      document.documentElement.dataset.theme = theme.value = value;
+      try { localStorage.setItem("swvault-theme", value); } catch (_) {}
+    }
+    let savedTheme = "dark";
+    try { savedTheme = localStorage.getItem("swvault-theme") || "dark"; } catch (_) {}
+    setTheme(savedTheme);
+    theme.addEventListener("change", () => setTheme(theme.value));
+    $("refresh").addEventListener("click", () => refresh(true));
+    document.addEventListener("visibilitychange", () => refresh());
+    $("sort").addEventListener("change", () => runSearch());
+    $("view").addEventListener("click", () => {
+      const list = $("grid").classList.toggle("list-view");
+      $("view").setAttribute("aria-pressed", String(list));
+      $("view").textContent = list ? "Grid view" : "List view";
+    });
+    $("clear-search").addEventListener("click", () => { $("search").value = ""; $("search").dispatchEvent(new Event("input")); $("search").focus(); });
+    for (const button of document.querySelectorAll(".search-token")) button.addEventListener("click", () => {
+      const input = $("search"); input.value = (input.value.trim() + " " + button.dataset.token).trimStart(); input.focus();
+    });
     $("type").append(...TYPE_GROUPS.map(([label, value]) => h("option", { value }, label)));
     $("accounts-toggle").addEventListener("click", () => showAccounts($("accounts").hidden));
     $("updates-run").addEventListener("click", runUpdate);
@@ -1124,8 +1175,8 @@
         if (e.key === "Escape") { e.target.value = ""; state.accountQuery = ""; renderAccounts(); }
         return;
       }
-      if (e.key === "Enter" && state.results.length) select(state.results[0].file.lower, true);
-      if (e.key === "Escape") { e.target.value = ""; state.query = ""; runSearch(); }
+      if (e.key === "Enter") { clearTimeout(timer); state.query = e.target.value.trim(); runSearch(); if (state.results.length) select(state.results[0].file.lower, true); }
+      if (e.key === "Escape") { clearTimeout(timer); e.target.value = ""; state.query = ""; runSearch(); }
     });
     $("type").addEventListener("change", e => { state.type = e.target.value; runSearch(); });
     $("status").addEventListener("change", e => { state.status = e.target.value; runSearch(); });

@@ -1,3 +1,5 @@
+> For routine 1.5 updates on an existing Cloudflare vault, use [production updates](docs/production-updates.md). This document describes initial setup and older migrations.
+
 # SWVAULT 1.4 — Cloudflare Tunnel + private R2 + fresh Linux VM
 
 **Primary deployment guide:** [Fresh 1.4 VM setup](docs/1.4-FRESH-VM-SETUP.md).

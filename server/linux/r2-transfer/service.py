@@ -26,6 +26,7 @@ from urllib.parse import urlparse, parse_qs
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError as S3Error
 import requests
 
 LOG = logging.getLogger('swvault-transfer')
@@ -360,6 +361,30 @@ def sign_named_browser_download(s3, key, oid, filename):
     return {'url': signed}
 
 
+MAX_PREVIEW_BYTES = 1024 * 1024
+
+def store_browser_preview(s3, data):
+    """Internal-only, content-addressed JPEG mirror; Git remains authoritative."""
+    if not (4 <= len(data) <= MAX_PREVIEW_BYTES and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
+        raise ClientError(400, 'Expected a small JPEG preview')
+    digest = hashlib.sha256(data).hexdigest()
+    key = f'previews/v1/{digest}.jpg'
+    try:
+        obj = s3.head_object(Bucket=R2_BUCKET, Key=key)
+        if obj.get('ContentLength') != len(data) or (obj.get('Metadata') or {}).get('sha256') != digest:
+            raise ClientError(409, 'Preview object does not match its content identifier')
+    except S3Error as ex:
+        if str(ex.response.get('Error', {}).get('Code')) not in ('404', 'NoSuchKey', 'NotFound'):
+            raise
+        s3.put_object(Bucket=R2_BUCKET, Key=key, Body=data, ContentType='image/jpeg',
+                      CacheControl='private, max-age=900', Metadata={'sha256':digest})
+    url = s3.generate_presigned_url('get_object', Params={'Bucket':R2_BUCKET,'Key':key}, ExpiresIn=900, HttpMethod='GET')
+    parsed = urlparse(url)
+    if parsed.scheme != 'https' or parsed.hostname != f'{R2_ACCOUNT_ID}.r2.cloudflarestorage.com' or not parsed.query:
+        raise RuntimeError('Unexpected signed preview destination')
+    return {'url':url}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'SwVaultR2Transfer/1.4'
 
@@ -404,6 +429,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
+            if self.path == '/internal/browser-preview':
+                expected = admin_token()
+                if not expected or not hmac.compare_digest(self.headers.get('X-SwVault-Internal-Token', ''), expected):
+                    raise ClientError(403, 'Forbidden')
+                try:
+                    length = int(self.headers.get('Content-Length', '-1'))
+                except ValueError:
+                    length = -1
+                if not 4 <= length <= MAX_PREVIEW_BYTES:
+                    raise ClientError(413, 'Invalid preview size')
+                self.respond(200, store_browser_preview(self.server.s3, self.rfile.read(length)))
+                return
             if self.path == '/internal/browser-download':
                 # Deliberately NOT routed by Caddy. Only the local invites
                 # process can call this path using the shared internal token.

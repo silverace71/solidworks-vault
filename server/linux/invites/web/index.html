@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SwVault Files</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="app.css?v=15">
 </head>
 <body>
   <main id="signin" class="signin" hidden>
@@ -25,7 +25,9 @@
     <header class="bar">
       <a class="brand" href="#" id="home" title="SwVault" aria-label="SwVault"><img src="logo.svg" alt="" class="logo on-dark"><img src="logo-light.svg" alt="" class="logo on-light"></a>
       <div class="search">
-        <input id="search" type="search" placeholder="Search names, part numbers, materials, notes... (typos and initials work)" autocomplete="off" spellcheck="false" aria-label="Search the vault">
+        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+        <input id="search" type="search" placeholder="Search files, part numbers, materials or notes" autocomplete="off" spellcheck="false" aria-label="Search the vault">
+        <button id="clear-search" type="button" class="ghost" aria-label="Clear search" title="Clear search">Clear</button><kbd>Ctrl K</kbd>
       </div>
       <select id="type" aria-label="File type">
         <option value="">All files</option>
@@ -33,12 +35,13 @@
       <select id="status" aria-label="Status"></select>
       <button id="folders-toggle" class="ghost only-narrow" type="button" aria-label="Folders">Folders</button>
       <button id="accounts-toggle" class="ghost" type="button" hidden>Accounts</button>
+      <select id="theme" aria-label="Appearance"><option value="dark">Dark</option><option value="blackout">Blackout</option><option value="light">Light</option></select>
       <div class="user">
         <span id="user-name" class="muted"></span>
         <button id="signout" class="ghost" type="button">Sign out</button>
       </div>
     </header>
-    <p class="hint muted small" id="search-hint">Narrow by a property with <code>name:value</code>, e.g. <code>material:6061</code>, <code>by:alice</code>, <code>state:released</code>, <code>rev:B</code>. Quotes keep words together.</p>
+    <div class="hint muted small" id="search-hint"><span>Search filters:</span><button class="chip search-token" data-token="material:">Material</button><button class="chip search-token" data-token="by:">Checked in by</button><button class="chip search-token" data-token="state:">State</button><button class="chip search-token" data-token="rev:">Revision</button><span>Use quotes for phrases. Search within the selected folder or the whole vault.</span></div>
 
     <section id="accounts" class="accounts" aria-label="Accounts" hidden>
       <div class="accounts-head">
@@ -52,15 +55,15 @@
           <strong>SwVault updates</strong> <span class="muted" id="updates-published"></span>
           <p class="small" id="updates-status" role="status"></p>
         </div>
-        <button id="updates-run" type="button" title="Builds and tests the newest code on GitHub, then publishes it to everyone if anything changed">Check for updates now</button>
+        <button id="updates-run" type="button" title="Checks the configured server update mechanism">Check for updates now</button>
       </div>
       <div class="table-wrap"><table id="accounts-table"></table></div>
     </section>
 
     <div class="main" id="main">
-      <nav id="folders" class="folders" aria-label="Folders"></nav>
-      <section class="results" aria-live="polite">
-        <div class="summary"><span id="summary"></span><button id="clear-folder" class="chip" type="button" hidden></button></div>
+      <div class="folder-pane"><div class="pane-title">Folders</div><nav id="folders" class="folders" aria-label="Folders"></nav></div>
+      <section class="results" aria-label="Files">
+        <div class="results-head"><div><div class="eyebrow">Vault library</div><h1 id="location-title">All files</h1><div class="summary"><span id="summary" role="status"></span><button id="clear-folder" class="chip" type="button" hidden></button></div></div><div class="result-tools"><button id="refresh" type="button" title="Refresh files and locks">Refresh</button><select id="sort" aria-label="Sort files"><option value="default">Recommended</option><option value="name">Name A-Z</option><option value="recent">Recently updated</option></select><button id="view" type="button" aria-pressed="false">List view</button></div></div><div id="refresh-state" class="muted small" role="status"></div>
         <div id="grid" class="grid"></div>
         <button id="more" class="ghost more" type="button" hidden>Show more</button>
       </section>
@@ -92,7 +95,7 @@
 
   <div id="toast" class="toast" role="status" hidden></div>
 
-  <script src="fuzzy.js"></script>
-  <script src="app.js"></script>
+  <script src="fuzzy.js?v=15"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>

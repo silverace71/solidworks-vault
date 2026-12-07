@@ -1305,8 +1305,10 @@ class Handler(BaseHTTPRequestHandler):
             elif method == "GET" and route == "/installer/latest":
                 result = latest_installer()
             elif method == "GET" and route == "/people":
-                require_member(self)
-                result = list_people()
+                login = require_member(self)
+                status, directory = list_people()
+                directory["isAdmin"] = is_admin(login)
+                result = status, directory
             elif method == "PUT" and route == "/people/me":
                 login = require_member(self)
                 result = update_profile(login, self.read_json(), approved=is_admin(login))

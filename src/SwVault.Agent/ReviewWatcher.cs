@@ -5,13 +5,13 @@ using SwVault.Core.Client;
 namespace SwVault.Agent;
 
 /// <summary>
-/// Every two minutes, checks review requests: tells leads about new requests for them and tells
+/// Every five minutes, checks review requests: tells leads about new requests for them and tells
 /// members when a lead approves or asks for changes. Remembers what it has already announced in
 /// %LOCALAPPDATA%\SwVault\reviews-seen.json.
 /// </summary>
 internal sealed class ReviewWatcher : IDisposable
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
     private readonly AgentHost _agent;
     private readonly Action<string, string> _toast;
     private readonly string _stateFile;
@@ -48,20 +48,23 @@ internal sealed class ReviewWatcher : IDisposable
     private async Task RunAsync()
     {
         var first = true;
+        var failures = 0;
         while (!_cts.IsCancellationRequested)
         {
             try
             {
                 await CheckAsync(announce: true, firstRun: first).ConfigureAwait(false);
                 first = false;
+                failures = 0;
             }
             catch (Exception ex)
             {
+                failures = Math.Min(failures + 1, 3);
                 _agent.Log.Warn("Review check failed: " + ex.Message);
             }
             try
             {
-                await Task.Delay(Interval, _cts.Token).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromTicks(Interval.Ticks * (1 << failures)) + TimeSpan.FromSeconds(Random.Shared.Next(0, 31)), _cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

@@ -21,7 +21,7 @@ public sealed record TeamPerson(string Login, string? FullName, TeamProfile? Pro
     public string DisplayName => string.IsNullOrWhiteSpace(FullName) ? Login : FullName!;
 }
 
-public sealed record TeamDirectory(IReadOnlyList<TeamPerson> People, IReadOnlyList<string> Subteams)
+public sealed record TeamDirectory(IReadOnlyList<TeamPerson> People, IReadOnlyList<string> Subteams, bool? IsAdmin = null)
 {
     public IEnumerable<TeamPerson> Leads => People.Where(p => p.Profile?.IsLead == true);
 }
@@ -123,7 +123,8 @@ public static partial class TeamInvites
                 _ => null,
             },
             HostAdapters.GetString(p, "pendingLead"))).ToList();
-        return new TeamDirectory(people, Strings(root, "subteams"));
+        return new TeamDirectory(people, Strings(root, "subteams"),
+            root.TryGetProperty("isAdmin", out var admin) && admin.ValueKind is JsonValueKind.True or JsonValueKind.False ? admin.GetBoolean() : null);
     }
 
     /// <summary>Saves my role. Returns the subteam when becoming its lead now waits for an admin, else null.</summary>

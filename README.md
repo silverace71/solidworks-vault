@@ -1,100 +1,67 @@
-> **SWVAULT 1.4.0 R2 direct-transfer source release.** Large Windows check-ins use signed multipart uploads directly to private Cloudflare R2; check-outs/downloads use signed R2 GETs. The Linux VM runs Gitea, authentication, locking, version history, SHA-256 verification and cold-storage backups. **Use a fresh VM only for the one-time original 1.2.9 -> 1.4 migration**; routine 1.4.x updates do not require a fresh VM. Start with [Cloudflare setup](CLOUDFLARE-SETUP.md) and the guides linked below.
-
 # SwVault
 
-SwVault keeps the team's SOLIDWORKS files on our vault server: check-out/check-in so only one person edits a file at a time, full history, releases and reviews. This page is how to set it up on your PC.
+Self-hosted product data management for SOLIDWORKS teams. SwVault connects a Windows add-in and background agent to a Gitea vault, a lightweight web file browser, and private Cloudflare R2 storage. File checkout locks, explicit check-ins, version history, reviews, roles and subsystem folders help keep shared engineering work organized.
 
-## What you need
+## 1.5 changes
 
-- A Windows PC with **SOLIDWORKS** installed, and permission to approve one Windows administrator prompt.
-- An **invite message** from a team admin. Its link opens a page with a download button; your invite code is built in.
-- An internet connection. No VPN and no other software is needed.
+- Three web appearances: Dark (default), Blackout and Light. The folder tree, file cards and details panel remain familiar. Search supports fuzzy names, properties, filter shortcuts, keyboard navigation, sorting, list/grid views and manual refresh.
+- Background Git checks default to 120 seconds; locks are checked every other tick. Review and team checks default to five minutes with jitter and bounded error backoff. Regular members skip admin approval queries on updated servers. Older servers are supported with an hourly retry after a denied approval check.
+- The browser polls files and locks every two minutes while visible, refreshes folders less often, avoids unchanged DOM redraws and uses content-keyed private thumbnail caching. Optional private R2 preview mirroring is available after a reviewed transfer-service rebuild.
+- `main` runs CI and can build preview artifacts. Only `prod` publishes production releases. The release workflow builds the Windows installer, ZIP, checksums, production marker and server archive; all assets must exist before publication.
+- Linux mirrors verified production installers to public R2 download storage and optionally deploys allowlisted web service files with health checks and rollback. It never automatically overwrites live Compose, Cloudflare, Gitea or R2 credentials/configuration.
+- Installed Windows agents check for updates automatically. User-confirmed installation remains the default; optional `SWVAULT_AUTO_INSTALL=1` starts installation when SOLIDWORKS is not running (Windows elevation may still be required).
 
-## Install
+## Install and use
 
-1. **Close SOLIDWORKS.**
-2. Open the link in your invite and click **Download SwVault**. Don't rename the file: your invite code is in its name.
-3. Open the downloaded **SwVault Setup** and follow the wizard.
-   - If Windows shows "Windows protected your PC", click **More info** → **Run anyway**.
-   - Approve the Windows administrator prompt.
-   - If setup says SOLIDWORKS is still running in the background, let it end SOLIDWORKS for you.
+1. Close SOLIDWORKS. Ask your vault administrator for an invite link and run the provided setup installer. Keep its filename, since an invite code may be embedded in it. Only install packages from a trusted team administrator.
+2. Sign in or redeem your invite. The vault normally appears at `C:\SWVault\<Team>`. In SOLIDWORKS, enable SwVault in Tools > Add-Ins if needed.
+3. Use Check Out before editing, Check In to publish a new version, and Get Latest to download newer files. Do not place the workspace in OneDrive or another sync provider. Background sync updates metadata and notifications; it does not silently overwrite open or edited CAD files.
+4. Open your team's `/swvault/` page to search files, inspect versions and references, download CAD, and launch supported actions on your PC. Accounts administrators can generate replacement passwords; email self-service password recovery is not included by default.
 
-## Sign in
+See [user guide](docs/user-guide.md) and [admin guide](docs/admin-guide.md).
 
-A SwVault window opens when setup finishes.
+## Hosting and storage
 
-- **New to the team's vault:** choose **I'm new and have an invite**. The invite code is usually filled in already.
-  1. If it asks for your school email, enter it, click **Email me a code**, and type in the 6-digit code from the email.
-  2. Enter your name, and choose **General member** or **Subteam lead** (and which subteam).
-  3. Choose a user name and password.
-- **Already have an account:** choose **I have an account** and sign in.
+- [Cloudflare setup](CLOUDFLARE-SETUP.md) and [fresh VM setup](docs/1.4-FRESH-VM-SETUP.md) describe a fresh deployment. Do not rerun setup or migration commands on a working production vault merely to update its website.
+- Keep Gitea, repository metadata, roles and locks at the origin. Keep CAD objects and previews private in R2; public installer assets belong in a separate public bucket/custom domain. Direct LFS transfers use short-lived signed URLs. The existing local verification/cold storage pipeline still matters for uploads and backups.
+- Never use a blanket Cloudflare Cache Everything rule on the vault. Only public JS/CSS/icons and versioned public installers may be shared-cache candidates. Private thumbnails, locks, downloads and account APIs must not be cached publicly.
+- Read [production updates](docs/production-updates.md) before enabling timers. For migration/recovery only, retain the [1.2.9 to 1.4 migration](docs/1.2.9-TO-1.4-MIGRATION.md) and [backup guide](docs/1.4-CONFIGURATION-AND-BACKUPS.md). Legacy documents describe earlier versions and are not current routine update instructions.
 
-The team's files then download to the vault folder, `C:\SWVault\<Team>`. The SwVault icon in the system tray (near the clock) tells you when they are all there.
+## Development and releases
 
-Closed the window by accident? Click the SwVault tray icon. (Once you are signed in, a click on it opens your team's files on the web; right-click for everything else.)
+Windows: .NET 10 SDK, Git for Windows, Inno Setup 6 for EXE packaging, and SOLIDWORKS for actual add-in integration testing.
 
-## Check it works
+```powershell
+dotnet build SwVault.slnx -c Release
+dotnet test SwVault.slnx -c Release
+.\scripts\package.ps1 -Version 1.5.0 -TeamConfig .\team.json
+```
 
-1. Open SOLIDWORKS. There is a **SwVault** tab in the CommandManager and a **SwVault** task pane on the right.
-   - Not there? Go to **Tools → Add-Ins**, tick **SwVault** in both columns, and click OK.
-2. In the task pane, browse the vault and double-click a file to open it.
+The package version is generated by production CI from `version.txt` and commits since its last change. Set the repository variable `TEAM_JSON` to the team's **public-safe** configuration and optionally `TEAM_ICON_PNG_B64`. Do not commit tokens, `.env`, R2 credentials, invite codes or live data. A public fork can configure its own team-specific releases and Linux timers without storing R2 credentials in GitHub. For staging, use `PREVIEW_TEAM_JSON` and an isolated test vault and Windows VM.
 
-## Using it
+Local read-only mock browser preview (no server or vault credentials):
 
-- **Always open and save team files from the vault folder** (`C:\SWVault\<Team>`). Don't move it, and don't put it in OneDrive, Dropbox or Google Drive.
-- Files you haven't checked out are **read-only**.
-- **Check Out** before you edit. This locks the file so nobody else changes it at the same time.
-- **Check In** when you're done, with a short comment about what changed. This uploads a new version and releases the lock.
-- **Get Latest** downloads what teammates checked in.
-- **Add to Vault** puts a new part, assembly or drawing in the vault in one step.
+```bash
+python tools/web-preview.py
+```
 
-The [user guide](docs/user-guide.md) covers everything else: history, reviews, subsystems, releases and what to do when something looks wrong.
+Open `http://127.0.0.1:8765`. For real operations, use an isolated staging deployment. Run `python -m unittest discover -s tests/web` and `python -m unittest discover -s tests/r2-transfer` (install boto3 and requests), `node tests/web/fuzzy.test.js`, and `node .github/cloudflare/worker.test.mjs` for offline tests. GitHub Actions handles Windows build and integration tests; actual SOLIDWORKS, Cloudflare, SMTP and R2 require staging validation.
 
 ## Updates
 
-When an admin publishes a new version, you get a notification and an **Install update...** item on the tray icon. Click it and close SOLIDWORKS when asked.
+Use `main` for testing, then open a pull request to protected `prod`. The production workflow publishes tagged releases only on `prod`; Linux verifies a production marker, exact tag commit, and prod ancestry before downloading. Follow [production updates](docs/production-updates.md) for initial migration, timer commands, worker deployment, safe caching, and rollback. Existing legacy `auto-update.sh` is not the Cloudflare updater.
 
-## Problems
+## TODO
 
-| You see | Do this |
-|---|---|
-| The invite link doesn't work or has expired | Ask an admin for a new invite. |
-| No SwVault tab in SOLIDWORKS | **Tools → Add-Ins**, tick **SwVault**. If it isn't listed, run SwVault Setup again. |
-| Can't save a file | It's read-only because it isn't checked out. Check it out first. |
-| "checked out by ..." | Ask that person to check it in. |
-| Everything shows offline | Check your internet connection and that the SwVault tray icon is running. |
+- [ ] Validate live R2 preview redirects and bandwidth; choose retention policy for derived preview objects.
+- [ ] Add safe opt-in automatic CAD content hydration for clean, closed, previously downloaded files; never overwrite local changes.
+- [ ] Add authenticated change notifications to reduce idle polling further.
+- [ ] Validate account reset, revoke access tokens when appropriate, and design secure self-service recovery.
+- [ ] Add real SOLIDWORKS integration and production smoke tests; review signed Windows installers.
+- [ ] Improve automated rollback and independent R2 restore drills.
+- [ ] Add optional n8n failure notifications and release approvals.
+- [ ] Add your own items here.
 
-For anything else, open a terminal, run `swvault doctor`, and send the output to an admin.
+## License
 
-To remove SwVault, uninstall it from Windows **Settings → Apps → Installed apps**. Your vault folder is kept.
-
-## Admins and developers
-
-- Setting up the server, building and publishing the installer, inviting people and pushing updates: [self-hosting guide](docs/self-hosting-linux.md) and [admin guide](docs/admin-guide.md).
-- How it works: [architecture](docs/architecture.md).
-
-Building from source needs Windows, the .NET 10 SDK, Git for Windows and (for the setup wizard) Inno Setup 6. The add-in builds against the SOLIDWORKS on the PC, or without one against the copies of its API libraries in `lib\solidworks`. A server can also build and publish `main` by itself every night: see [automatic updates](docs/self-hosting-linux.md#automatic-updates-from-github).
-
-```powershell
-dotnet build SwVault.slnx
-dotnet test SwVault.slnx
-.\scripts\package.ps1 -Version 1.4.0 -TeamConfig .\team.json -Publish   # setup wizard + update zip; team.json comes from the server
-.\scripts\dev-gitea.ps1 -Setup        # local Gitea for testing (gitea.exe in C:\SwVaultDev\gitea)
-.\scripts\dev-register-addin.ps1      # load your build in SOLIDWORKS (close it first)
-```
-
-
-## SWVAULT 1.4 — direct-to-R2 pilot release
-
-This ZIP is the full **GitHub-ready source tree**, not a prebuilt Windows EXE. It implements multipart client-to-R2 uploads with four 32 MiB parts in parallel, private signed R2 downloads, server-side verified cold copies and supported Gitea registration, plus the **one-time 1.2.9 -> 1.4** migration.
-
-- [Guide A — Fresh 1.4 Linux VM / Cloudflare / R2 / import existing CAD files](docs/1.4-FRESH-VM-SETUP.md)
-- [Guide B — Import original 1.2.9 vault history and safely cut over](docs/1.2.9-TO-1.4-MIGRATION.md)
-- [Guide C — Build Windows plugin and publish 1.4 using the original 1.2.9 updater](docs/1.4-WINDOWS-ROLLOUT.md)
-- [Technical transfer architecture, limitations and acceptance criteria](docs/1.4-DIRECT-TRANSFER-TECHNICAL.md)
-- [Configuration, secrets, cold storage, and independent backups](docs/1.4-CONFIGURATION-AND-BACKUPS.md)
-- [What was verified vs what still requires live testing](RELEASE-READINESS.md)
-
-**Bandwidth caveat:** user-upload payload goes from Windows to R2 rather than to the VM, but the VM still downloads each new object once to verify and cold-store it, and uploads the canonical LFS copy once to R2 through Gitea. Normal client downloads bypass the VM. This design is coded and locally tested, **not** verified against your live Cloudflare account, real Gitea 1.27.3 container, or a Windows SOLIDWORKS workstation. Do not retire the old 1.2.9 vault before pilot testing.
-
-Do not publish production `.env`, `data/`, Gitea SQLite, R2 keys, Cloudflare Tunnel tokens, private user backups, or `team.json` with invite codes to GitHub.
+[MIT](LICENSE) for original SwVault code and documentation, subject to the contributors' authority to license it. Third-party assemblies, tools and trademarks are not relicensed; see [third-party notices](THIRD-PARTY-NOTICES.md).

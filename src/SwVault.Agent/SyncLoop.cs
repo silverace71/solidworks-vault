@@ -35,8 +35,8 @@ internal sealed class SyncLoop : IDisposable
         _broadcast = broadcast;
         _toast = toast;
         _log = log;
-        var seconds = int.TryParse(Environment.GetEnvironmentVariable("SWVAULT_SYNC_SECONDS"), NumberStyles.None, CultureInfo.InvariantCulture, out var s) ? s : 30;
-        _interval = TimeSpan.FromSeconds(Math.Max(5, seconds));
+        var seconds = int.TryParse(Environment.GetEnvironmentVariable("SWVAULT_SYNC_SECONDS"), NumberStyles.None, CultureInfo.InvariantCulture, out var s) ? s : 120;
+        _interval = TimeSpan.FromSeconds(Math.Clamp(seconds, 5, 3600));
     }
 
     public void Start() => _loop = Task.Run(RunAsync);
@@ -47,6 +47,7 @@ internal sealed class SyncLoop : IDisposable
     private async Task RunAsync()
     {
         var tick = 0;
+        var failures = 0;
         while (!_cts.IsCancellationRequested)
         {
             IReadOnlyList<VaultSession> sessions;
@@ -60,6 +61,7 @@ internal sealed class SyncLoop : IDisposable
                 sessions = Array.Empty<VaultSession>();
             }
 
+            var failed = false;
             foreach (var session in sessions)
             {
                 try
@@ -69,18 +71,21 @@ internal sealed class SyncLoop : IDisposable
                 }
                 catch (VaultException ex)
                 {
+                    failed = true;
                     if (ex.Code is not (ErrorCodes.Offline or ErrorCodes.Unauthorized)) _log.Warn($"Sync of {session.VaultId} failed: {ex.Message}");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    failed = true;
                     _log.Error($"Sync of {session.VaultId} crashed", ex);
                 }
             }
             tick++;
+            failures = failed ? Math.Min(failures + 1, 3) : 0;
 
             try
             {
-                await _wake.WaitAsync(_interval, _cts.Token).ConfigureAwait(false);
+                await _wake.WaitAsync(TimeSpan.FromTicks(Math.Min(_interval.Ticks * (1L << failures), Math.Max(_interval.Ticks, TimeSpan.FromMinutes(15).Ticks))) + TimeSpan.FromSeconds(Random.Shared.Next(0, 16)), _cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

@@ -152,7 +152,7 @@ def login(handler, body):
     sid = secrets.token_urlsafe(32)
     with _sessions_lock:
         _sessions[sid] = {"auth": auth, "login": login_name, "fullName": user.get("full_name") or "",
-                          "expires": time.time() + SESSION_HOURS * 3600}
+                          "expires": time.time() + SESSION_HOURS * 3600, "cacheScope": secrets.token_hex(12)}
     T.log(f"web browser: {login_name} signed in")
     cookie = f"{COOKIE}={sid}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_HOURS * 3600}"
     return {"login": login_name, "fullName": user.get("full_name") or ""}, cookie
@@ -359,7 +359,7 @@ def _meta_field(meta, name):
 def _build_index(repo, branch, commit, auth):
     global _blob_cache_dirty
     entries = _tree(commit, auth)
-    config, metas, thumbs, files = {}, {}, set(), []
+    config, metas, thumbs, files = {}, {}, {}, []
     for e in entries:
         if e.get("type") != "blob":
             continue
@@ -373,7 +373,7 @@ def _build_index(repo, branch, commit, auth):
         elif path.startswith(META_PREFIX) and path.endswith(".json"):
             metas[path[len(META_PREFIX):-len(".json")].lower()] = e["sha"]
         elif path.startswith(THUMB_PREFIX) and path.endswith(".jpg"):
-            thumbs.add(path[len(THUMB_PREFIX):-len(".jpg")].lower())
+            thumbs[path[len(THUMB_PREFIX):-len(".jpg")].lower()] = e["sha"]
         elif not (path == ".gitattributes" or path.startswith(".swvault/") or path.startswith(".swvault-local/")):
             files.append(e)
 
@@ -404,7 +404,7 @@ def _build_index(repo, branch, commit, auth):
     for f in files:
         meta_sha = metas.get(f["path"].lower())
         meta = _blob_cache.get(meta_sha) if meta_sha else None
-        item = {"path": f["path"], "thumb": f["path"].lower() in thumbs}
+        item = {"path": f["path"], "thumb": f["path"].lower() in thumbs, "thumbSha": thumbs.get(f["path"].lower())}
         if isinstance(meta, dict):
             refs = _meta_field(meta, "references") or []
             item.update({
@@ -674,6 +674,36 @@ def thumbnail(session, path, ref):
         immutable = True
     return raw_file(THUMB_PREFIX + path + ".jpg", ref, session["auth"]), immutable
 
+
+
+def _preview_r2_url(data):
+    """Optional private R2 mirror; fall back to the authorized origin preview."""
+    # File marker lives in the existing mounted state directory; no compose secrets change.
+    if not os.path.isfile(os.path.join(T.STATE_DIR, 'enable-r2-previews')) or len(data) > 1024*1024:
+        return None
+    account = os.getenv('R2_ACCOUNT_ID', '').strip().lower()
+    if not re.fullmatch(r'[0-9a-f]{32}', account):
+        return None
+    try:
+        with open(os.getenv('ADMIN_TOKEN_FILE', '/run/swvault/admin-token'), encoding='utf-8') as f:
+            token = f.read().strip()
+        if not token:
+            return None
+        req = urllib.request.Request('http://127.0.0.1:3200/internal/browser-preview', data=data,
+            headers={'Content-Type':'image/jpeg','X-SwVault-Internal-Token':token}, method='POST')
+        with ipv4_local_urlopen(req, timeout=10) as response:
+            url = json.load(response).get('url', '')
+        parsed = urllib.parse.urlsplit(url)
+        bucket = os.getenv('R2_BUCKET', '').strip()
+        key = f'/{bucket}/previews/v1/{hashlib.sha256(data).hexdigest()}.jpg'
+        if (parsed.scheme != 'https' or parsed.hostname != f'{account}.r2.cloudflarestorage.com'
+                or parsed.port not in (None,443) or parsed.username or parsed.password or not parsed.query
+                or urllib.parse.unquote(parsed.path) != key):
+            return None
+        return url
+    except (OSError, ValueError, TypeError, AttributeError):
+        # Never log signed URLs or internal credentials.
+        return None
 
 def _direct_r2_action(session, oid, size, filename):
     """Get a short-lived download capability using this user's Gitea credentials."""
@@ -1151,10 +1181,9 @@ def manage_account(session, login, body):
     elif action == "reset-password":
         password = "-".join("".join(secrets.choice(PASSWORD_CHARS) for _ in range(4)) for _ in range(4))
         _patch_account(login, {"password": password, "must_change_password": False})
-        if login.lower() != me.lower():
-            with _sessions_lock:
-                for sid in [k for k, s in _sessions.items() if s["login"].lower() == login.lower()]:
-                    del _sessions[sid]
+        with _sessions_lock:
+            for sid in [k for k, s in _sessions.items() if s["login"].lower() == login.lower()]:
+                del _sessions[sid]
         T.forget_signins()
         result["password"] = password
     else:
@@ -1223,10 +1252,15 @@ def _static(handler, name):
     _, data, zipped, etag = hit
     content_type = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
                     "css": "text/css; charset=utf-8", "svg": "image/svg+xml"}[name.rsplit(".", 1)[-1]]
-    headers = {"Content-Security-Policy": CSP, "X-Frame-Options": "DENY"}
-    if _not_modified(handler, etag, "no-cache", headers):
+    csp = CSP
+    account = os.getenv('R2_ACCOUNT_ID', '').strip().lower()
+    if re.fullmatch(r'[0-9a-f]{32}', account):
+        csp = csp.replace("img-src 'self' data: blob:;", f"img-src 'self' data: blob: https://{account}.r2.cloudflarestorage.com;")
+    headers = {"Content-Security-Policy": csp, "X-Frame-Options": "DENY"}
+    cache = "no-cache" if name.endswith(".html") or name.startswith("logo") else "public, max-age=300"
+    if _not_modified(handler, etag, cache, headers):
         return
-    _send(handler, HTTPStatus.OK, (data, zipped), content_type, headers, cache="no-cache", etag=etag)
+    _send(handler, HTTPStatus.OK, (data, zipped), content_type, headers, cache=cache, etag=etag)
 
 
 # ------------------------------------------------------------------ updates (vault admins)
@@ -1249,6 +1283,8 @@ def update_status(session):
         _, published = T.latest_installer()
     except T.ApiError:
         published = None
+    if os.getenv("R2_ACCOUNT_ID", "").strip():
+        return {"enabled": False, "channel": "prod", "status": None, "published": published}
     try:
         status = T.load(status_file, None)
         age = time.time() - os.path.getmtime(status_file) if status else 0
@@ -1265,6 +1301,8 @@ def update_status(session):
 
 def request_update(session):
     current = update_status(session)
+    if current.get("channel") == "prod":
+        raise T.ApiError(HTTPStatus.CONFLICT, "Production updates are managed by Linux systemd timers; see the deployment guide.")
     if not current["enabled"]:
         raise T.ApiError(HTTPStatus.CONFLICT, "Automatic updates aren't turned on. On the server: sudo ./swvault-admin.sh auto-update on <owner>/<repository>")
     if current["status"].get("state") == "running":
@@ -1305,7 +1343,7 @@ def handle(handler, method, route):
     if method == "GET" and route == "/api/me":
         repo, _, _ = _head_commit(session)
         return _json(handler, {"login": session["login"], "fullName": session["fullName"], "team": T.TEAM_NAME, "vaultUrl": repo.get("html_url"),
-                               "admin": T.is_admin(session["login"])})
+                               "admin": T.is_admin(session["login"]), "cacheScope": session.get("cacheScope", "")})
     if method == "GET" and route == "/api/admin/accounts":
         return _json(handler, accounts(session))
     match = re.fullmatch(r"/api/admin/accounts/([^/]+)", route)
@@ -1336,10 +1374,32 @@ def handle(handler, method, route):
     if method == "GET" and route == "/api/history":
         return _json(handler, history(session, query("path")))
     if method == "GET" and route == "/api/thumb":
-        data, immutable = thumbnail(session, query("path"), query("ref"))
+        path, sha = query("path"), query("sha")
+        if sha:
+            path = _clean_path(path)
+            built = vault_index(session)
+            item = built["byPath"].get(path.lower()) or {}
+            if not re.fullmatch(r"[0-9a-f]{40,64}", sha) or item.get("thumbSha") != sha:
+                raise T.ApiError(HTTPStatus.NOT_FOUND, "Preview changed; refresh the vault.")
+            data, immutable = thumbnail(session, item["path"], built["commit"])
+        else:
+            if query("ref"):
+                _head_commit(session)
+            data, immutable = thumbnail(session, path, query("ref"))
         if data is None:
             raise T.ApiError(HTTPStatus.NOT_FOUND, "No preview saved for that version.")
-        return _send(handler, HTTPStatus.OK, data, "image/jpeg", cache="private, max-age=604800, immutable" if immutable else "private, max-age=60")
+        # Always verify repository access for an uncached historical preview before serving it.
+        destination = _preview_r2_url(data) if immutable else None
+        if destination:
+            handler.send_response(HTTPStatus.FOUND)
+            handler.send_header('Location', destination)
+            handler.send_header('Cache-Control', 'private, max-age=600')
+            handler.send_header('Referrer-Policy', 'no-referrer')
+            handler.send_header('Content-Length', '0')
+            handler.send_header('X-SwVault-Preview-Source', 'r2')
+            handler.end_headers()
+            return
+        return _send(handler, HTTPStatus.OK, data, "image/jpeg", cache="private, max-age=86400, immutable" if immutable else "private, max-age=60", extra={'X-SwVault-Preview-Source':'origin'})
     if method == "GET" and route == "/api/download":
         T.log("web browser: authenticated download handler entered (IPv4 loopback)")
         try:

@@ -4,13 +4,13 @@ using SwVault.Core.Client;
 namespace SwVault.Agent;
 
 /// <summary>
-/// Every two minutes, reads the team's projects and subsystems (so check-ins in my subsystems can be
+/// Every five minutes, reads the team's projects and subsystems (so check-ins in my subsystems can be
 /// announced) and, for admins, lead / responsible-engineer requests waiting for approval. Also tells
 /// me when my own requests are approved.
 /// </summary>
 internal sealed class TeamWatcher : IDisposable
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
     private readonly AgentHost _agent;
     private readonly Action<string, string> _toast;
     private readonly CancellationTokenSource _cts = new();
@@ -19,6 +19,9 @@ internal sealed class TeamWatcher : IDisposable
     private HashSet<string> _myPending = new(StringComparer.OrdinalIgnoreCase);
     private bool _firstRun = true;
     private bool _serviceMissingLogged;
+    private int _failures;
+    private string? _deniedTarget;
+    private DateTimeOffset _retryApprovalAfter;
 
     public IReadOnlyList<Car> Cars { get; private set; } = Array.Empty<Car>();
     public string? Me { get; private set; }
@@ -60,7 +63,7 @@ internal sealed class TeamWatcher : IDisposable
             await CheckAsync().ConfigureAwait(false);
             try
             {
-                await Task.Delay(Interval, _cts.Token).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromTicks(Interval.Ticks * (1 << _failures)) + TimeSpan.FromSeconds(Random.Shared.Next(0, 31)), _cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -75,14 +78,17 @@ internal sealed class TeamWatcher : IDisposable
         try
         {
             await CheckCoreAsync().ConfigureAwait(false);
+            _failures = 0;
         }
         catch (VaultException ex) when (ex.Code == Protocol.ErrorCodes.NotFound && ex.Message.Contains("doesn't have invites", StringComparison.Ordinal))
         {
             if (!_serviceMissingLogged) _agent.Log.Info("This vault server has no team service, so there are no subsystems or approvals.");
             _serviceMissingLogged = true;
+            _failures = Math.Min(_failures + 1, 3);
         }
         catch (Exception ex)
         {
+            _failures = Math.Min(_failures + 1, 3);
             _agent.Log.Warn("Team check failed: " + ex.Message);
         }
         finally
@@ -151,9 +157,16 @@ internal sealed class TeamWatcher : IDisposable
 
         var wasAdmin = IsAdmin;
         var pendingBefore = PendingApprovals;
-        try
+        var approvalTarget = url + "|" + me.UserName;
+        if (directory.IsAdmin == false || (directory.IsAdmin == null && _deniedTarget == approvalTarget && DateTimeOffset.UtcNow < _retryApprovalAfter))
+        {
+            IsAdmin = false;
+            PendingApprovals = 0;
+        }
+        else try
         {
             var approvals = await TeamInvites.ApprovalsAsync(url, me, _cts.Token).ConfigureAwait(false);
+            _deniedTarget = null;
             IsAdmin = true;
             PendingApprovals = approvals.Count;
             var keys = approvals.Leads.Select(l => ($"lead:{l.Login}:{l.Subteam}", $"{Name(l.FullName, l.Login)} wants to be the {l.Subteam} lead."))
@@ -164,6 +177,8 @@ internal sealed class TeamWatcher : IDisposable
         }
         catch (VaultException ex) when (ex.Code == Protocol.ErrorCodes.Forbidden)
         {
+            _deniedTarget = approvalTarget;
+            _retryApprovalAfter = DateTimeOffset.UtcNow.AddHours(1);
             IsAdmin = false;
             PendingApprovals = 0;
         }

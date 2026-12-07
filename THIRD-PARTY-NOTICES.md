@@ -1,0 +1,3 @@
+# Third-party software
+
+The MIT license applies to original SwVault source code and documentation that the contributors are authorized to license. It does not relicense third-party software. In particular, `lib/solidworks/` contains SOLIDWORKS interop assemblies, which remain subject to Dassault Systèmes' applicable license terms. Verify redistribution permission before publishing or redistributing them. Git for Windows (MinGit), Gitea, Cloudflare tools, .NET, Python packages and installer tools are governed by their respective licenses. Preserve upstream notices when distributing packages. SOLIDWORKS and other product names are their owners' trademarks.
