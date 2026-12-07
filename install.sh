@@ -166,7 +166,7 @@ if [[ "$RESUME" == no ]]; then
   ask ADMIN_USER 'Admin login (match original for migration)' "$(saved_default ADMIN_USER admin)" '^[A-Za-z0-9][A-Za-z0-9._-]*$'
   ask LOCAL_ROOT 'Windows workspace path (match original for migration)' "$(saved_default LOCAL_ROOT 'C:\SWVault\FSAE')" '^.{3,200}$'
   ask SW_VERSION 'SOLIDWORKS year or none' "$(saved_default SW_VERSION none)" '^(none|20[0-9]{2})$'
-  ask CF_DOMAIN 'Cloudflare domain' "$(saved_default CF_DOMAIN lynxmotorsports.racing)" '^[A-Za-z0-9.-]+$'
+  ask CF_DOMAIN 'Cloudflare domain' "$(saved_default CF_DOMAIN "")" '^[A-Za-z0-9.-]+$'
   valid_hostname "$CF_DOMAIN" || fail 'Invalid domain.'
   ask VAULT_HOSTNAME 'New public SWVAULT hostname' "$(saved_default VAULT_HOSTNAME "vault.$CF_DOMAIN")" '^[A-Za-z0-9.-]+$'
   valid_hostname "$VAULT_HOSTNAME" && [[ "$VAULT_HOSTNAME" == *".$CF_DOMAIN" ]] || fail 'Hostname must belong to the domain.'
@@ -326,7 +326,7 @@ fi
 
 phase='retrieving source'
 info "Fetching $REPO_URL"
-git clone --depth 1 "$REPO_URL" "$TMP/repo"
+git clone --depth 1 --branch prod --single-branch "$REPO_URL" "$TMP/repo"
 [[ -s "$TMP/repo/server/linux/setup.sh" && -s "$TMP/repo/server/linux/import-129-fresh-vm.sh" && -f "$TMP/repo/server/linux/docker-compose.yml" ]] || fail 'Repository does not match expected SWVAULT 1.4 layout.'
 [[ -f "$TMP/repo/server/linux/r2-transfer/service.py" ]] || fail 'Direct-R2 upload coordinator missing; refusing install.'
 grep -q 'SWVAULT_WIZARD_APPROVED' "$TMP/repo/server/linux/setup.sh" || fail 'Public repository is missing wizard-aware setup.sh. Upload ALL patch files to GitHub first.'
@@ -335,7 +335,7 @@ commit="$(git -C "$TMP/repo" rev-parse HEAD)"
 if [[ "$RESUME" == yes && -s "$STATEDIR/source-commit" ]]; then
   original_commit="$(cat "$STATEDIR/source-commit")"
   if [[ "$commit" != "$original_commit" ]]; then
-    info 'Repository main changed since your previous attempt; resuming from the original reviewed commit.'
+    info 'Repository prod changed since your previous attempt; resuming from the original reviewed commit.'
     git -C "$TMP/repo" fetch --depth 1 origin "$original_commit" || fail 'Cannot fetch original commit safely; contact an admin before replacing files.'
     git -C "$TMP/repo" checkout -q --detach "$original_commit"
     commit="$(git -C "$TMP/repo" rev-parse HEAD)"
@@ -483,9 +483,14 @@ case "$MIGRATION_MODE" in
     printf 'Do NOT copy the staging folder into Gitea data or expect it to appear in history automatically.\n'
     ;;
 esac
-phase='complete'
+# Fresh deployments consume the same official releases; administrators opt in to timers.
+if [[ ! -e "$DEST/server/linux/data/installer-r2-sync.env" ]]; then
+  (umask 077; printf '%s\n' 'GITHUB_RELEASE_REPO=silverace71/solidworks-vault' 'INSTALLER_DELIVERY=local' 'INSTALLER_REQUIRED=false' > "$DEST/server/linux/data/installer-r2-sync.env")
+fi
+phase='complete' 
 sed -i 's/^SWVAULT_SETUP_STAGE=.*/SWVAULT_SETUP_STAGE=complete/' "$DEST/server/linux/.env"
 info 'Installer finished. Follow the acceptance tests before moving users.'
 printf 'Status: sudo /opt/swvault/server/linux/swvault-admin.sh status\n'
 printf 'Direct-R2 test: sudo /opt/swvault/server/linux/verify-r2-direct.sh (needs a real LFS object)\n'
+printf 'Universal installer: follow docs/production-updates.md to publish releases and enable optional timers.\n'
 printf 'Cutover is NEVER automatic; after production pilot, use arm-129-cutover.sh manually.\n'

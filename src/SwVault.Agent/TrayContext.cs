@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
+using SwVault.Core.Client;
 using Microsoft.Win32;
 
 namespace SwVault.Agent;
@@ -275,6 +276,12 @@ internal sealed class TrayContext : ApplicationContext
         if (!_agent.NeedsTeamSignIn && _agent.AccountVault() != null)
             menu.Items.Add("Switch account...", null, async (_, _) => await ShowSwitchAccountAsync());
         menu.Items.Add("Sync now", null, (_, _) => _agent.Sync.Poke());
+        if (_agent.Profile.Name == "default" && _agent.Team == null && _agent.Vaults.Registrations.Count == 0)
+            menu.Items.Add("Connect to a team...", null, (_, _) =>
+            {
+                using var form = new ConnectTeamForm();
+                if (form.ShowDialog() == DialogResult.OK) Application.Restart();
+            });
         menu.Items.Add("Vaults...", null, (_, _) => ShowVaults());
         var startup = new ToolStripMenuItem("Start at sign-in") { Checked = StartsAtSignIn(), CheckOnClick = true };
         startup.CheckedChanged += (_, _) => SetStartAtSignIn(startup.Checked);
@@ -406,6 +413,8 @@ internal static class AppIcon
     public static Icon Create()
     {
         var team = Path.Combine(AppContext.BaseDirectory, "team-icon.png");
+        if (!File.Exists(team)) team = Path.Combine(AppContext.BaseDirectory, "..", "team-icon.png");
+        if (!File.Exists(team)) team = TeamConfig.UserIconPath;
         if (File.Exists(team))
         {
             try

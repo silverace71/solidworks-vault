@@ -6,9 +6,7 @@
 # Version: version.txt holds MAJOR.MINOR; the last number is the count of commits since that file
 # last changed. For a new minor or major version, edit version.txt (the count starts again at 0).
 #
-# Repository variables (Settings > Secrets and variables > Actions > Variables):
-#   TEAM_JSON           the server's team.json (which vault the installer joins)
-#   TEAM_ICON_PNG_B64   optional: team-icon.png, base64 (the team's tray icon)
+# Universal release: no team variables; server supplies its own configuration.
 # No repository R2 credentials or GitHub personal access token are needed.
 # The GitHub repository must be public for token-free Linux synchronization.
 name: Publish SwVault release (GitHub; Linux syncs to R2)
@@ -128,16 +126,6 @@ jobs:
           dotnet-version: 10.0.x
       - name: Test
         run: dotnet test SwVault.slnx -c Release
-      - name: Team settings
-        shell: pwsh
-        env:
-          TEAM_JSON: ${{ vars.TEAM_JSON }}
-          TEAM_ICON_PNG_B64: ${{ vars.TEAM_ICON_PNG_B64 }}
-        run: |
-          if (-not $env:TEAM_JSON) { throw 'Set the repository variable TEAM_JSON to the contents of the server''s team.json (Settings > Secrets and variables > Actions > Variables).' }
-          $null = $env:TEAM_JSON | ConvertFrom-Json
-          [IO.File]::WriteAllText("$PWD\team.json", $env:TEAM_JSON)
-          if ($env:TEAM_ICON_PNG_B64) { [IO.File]::WriteAllBytes("$PWD\team-icon.png", [Convert]::FromBase64String($env:TEAM_ICON_PNG_B64)) }
       - name: Inno Setup
         shell: pwsh
         run: |
@@ -146,7 +134,7 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          .\scripts\package.ps1 -Version '${{ needs.plan.outputs.version }}' -TeamConfig .\team.json
+          .\scripts\package.ps1 -Version '${{ needs.plan.outputs.version }}'
           if (-not (Get-ChildItem dist\*-Setup.exe)) { throw 'The setup wizard was not built.' }
       - uses: actions/upload-artifact@v4
         with:
@@ -178,7 +166,7 @@ jobs:
 
   release:
     needs: [plan, build, manifest]
-    if: ${{ always() && needs.plan.outputs.release == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.manifest.result == 'success' || (needs.plan.outputs.client == 'false' && needs.manifest.result == 'skipped')) }}
+    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.manifest.result == 'success' || (needs.plan.outputs.client == 'false' && needs.manifest.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -199,12 +187,13 @@ jobs:
           [[ -f swvault-server.tar.gz && -f manifest.json ]] || { echo 'Missing required production assets' >&2; exit 1; }
           [[ ${#files[@]} -eq 4 ]] || { echo 'Expected server, manifest, ZIP and EXE' >&2; exit 1; }
           jq -n --arg version "$VERSION" --arg commit "$GITHUB_SHA" --arg sha "$(sha256sum swvault-server.tar.gz | cut -d' ' -f1)" \
-            '{schema:1,channel:"prod",version:$version,commit:$commit,serverSha256:$sha}' > production.json
+            '{schema:1,channel:"prod",package:"universal",version:$version,commit:$commit,serverSha256:$sha}' > production.json
           files+=(production.json)
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' > release-draft.txt 2>/dev/null; then
             [[ "$(cat release-draft.txt)" == true ]] || { echo 'Refusing to overwrite a published release' >&2; exit 1; }
             gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
             gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           else
-            gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SwVault $VERSION" --notes-file notes.md "${files[@]}"
+            gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SwVault $VERSION" --notes-file notes.md --draft "${files[@]}"
+            gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           fi

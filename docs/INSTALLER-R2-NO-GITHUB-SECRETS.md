@@ -1,3 +1,5 @@
+> Updated for universal 1.5: follow [production updates](production-updates.md) first. Earlier 1.4 examples and patch copy steps below are historical.
+
 # SWVAULT installer releases to R2 without GitHub R2 secrets
 
 This patch was prepared against the `solidworks-vault-main(1).zip` repository provided on November 26, 2026. It includes your newer Cloudflare/R2 CAD server; **do not replace or roll back that server**. These changes affect only the public GitHub release workflow, the installer download Worker, and two new **installer-only** Linux scripts.
@@ -11,7 +13,7 @@ This patch was prepared against the `solidworks-vault-main(1).zip` repository pr
 
 ## Pipeline
 
-1. A meaningful client change (or next release version change) reaches GitHub `main`.
+1. A meaningful client change (or next release version change) reaches GitHub `prod`.
 2. GitHub builds/tests ZIP and EXE, validates their embedded version, publishes a SHA-256 `manifest.json` and a GitHub release. A failed build/manifest **blocks the release**.
 3. Once per hour, the *installer-only* Linux timer queries the latest **public** release in the configured repo. It never downloads or deploys `swvault-server.tar.gz`.
 4. If that release is newer than `/installer/latest`, the Linux script downloads the manifest, ZIP and EXE, validates names, sizes, SHA-256 and embedded ZIP version.
@@ -24,7 +26,7 @@ GitHub releases can briefly precede R2 publication by up to the hourly poll inte
 
 Extract this patch ZIP, copy the included folders/files into your **existing** `C:\\SWVAULT-Build\\solidworks-vault` repository root, and review changes in GitHub Desktop. **Do not replace the entire project**. Commit and push once reviewed. The patch does not modify CAD / Gitea / R2-transfer code.
 
-The workflow still requires GitHub repository variable `TEAM_JSON`, containing your correct public team settings. `TEAM_ICON_PNG_B64` is optional. No R2 GitHub secrets are needed. The GitHub repo must be **public** to allow the server to download its release artifacts without a GitHub personal access token. If you must keep the repo private, use a securely stored GitHub token on the Linux server or the prior GitHub Actions R2-secret approach.
+As of universal 1.5, the workflow requires no team-specific GitHub variables and no R2 GitHub secrets. All vaults consume the official repository. Local discovery must work before installer publication. The GitHub repo must be **public** to allow the server to download its release artifacts without a GitHub personal access token. If you must keep the repo private, use a securely stored GitHub token on the Linux server or the prior GitHub Actions R2-secret approach.
 
 **Versioning:** Your uploaded repository has `version.txt = 1.4`, while the currently installed client is `1.4.1`. The workflow computes patch version from Git commit counts. Check the next calculated version and GitHub tags before publishing: it must be **higher** than the version installed on users' PCs (e.g. 1.4.2 or 1.5.0). Changes to only `.github/` or `docs/` are designed *not* to trigger a client release. Do not republish different bytes under the same version.
 
@@ -68,7 +70,8 @@ sudo nano /opt/swvault/server/linux/data/installer-r2-sync.env
 For this team:
 
 ```ini
-GITHUB_RELEASE_REPO=YOUR_GITHUB_OWNER/YOUR_PUBLIC_REPO
+GITHUB_RELEASE_REPO=silverace71/solidworks-vault
+INSTALLER_DELIVERY=r2
 INSTALLER_R2_BUCKET=swvault-installers
 INSTALLER_R2_PUBLIC_BASE=https://downloads.lynxmotorsports.racing
 INSTALLER_R2_RCLONE_CONFIG=/opt/swvault/server/linux/data/r2-rclone.conf

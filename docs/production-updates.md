@@ -1,35 +1,49 @@
-# Production releases and updating a Cloudflare vault (1.5)
+# Universal production releases and 1.4 to 1.5 migration
 
-Use `main` for development and `prod` for release. Do not run the legacy `auto-update on` command on Cloudflare. These instructions assume a working Cloudflare 1.4 deployment and public GitHub repo; a fresh vault should follow the fresh-VM guide first. Paths below assume `/opt/swvault/server/linux` (adjust if different).
+Use `main` for development and `prod` for production. Do not run the legacy `auto-update on` command on Cloudflare. Paths assume `/opt/swvault/server/linux`; verify your actual install path. This is a software update, not a CAD migration.
 
-## GitHub
+## GitHub (official maintainer only)
 
-Keep the repository's `.git` directory when replacing files in GitHub Desktop. Commit on main, push, run CI and test the read-only web preview (`python tools/web-preview.py`, http://127.0.0.1:8765). For functional testing use a separate Linux vault, tunnel hostname, private R2 bucket, test users and Windows VM. Configure repository variable `PREVIEW_TEAM_JSON` with staging's public-safe team config; run **Build main preview (artifact only)** on main, download its Actions artifact, and install only in the test VM. Do not publish that installer. Set `TEAM_JSON` to production team config (no password, PAT or invite code), and optional `TEAM_ICON_PNG_B64`. Set Actions permissions to allow the production workflow `contents: write`. Create `prod` from the known-good production branch if missing, then merge reviewed main changes via PR. Protect `prod` against force pushes/direct pushes, require CI checks, and restrict tag/release modification to maintainers. `version.txt` is now 1.5; calculated patch is commit count since that change. Only prod push/manual dispatch publishes a numbered release containing ZIP, EXE, `manifest.json`, `production.json`, and `swvault-server.tar.gz`. Check all are present. Do not reuse an already published version.
+Keep `.git` and local deployment secrets out of commits. Push to `main`, run CI, test the mock browser (`python tools/web-preview.py`, http://127.0.0.1:8765), and use an isolated Linux staging vault plus a Windows VM for real tests. Run **Build main preview (artifact only)** from main; no team variables are required. Use the staging hostname on first launch. Never install the preview on a production PC or publish it to a live vault. After tests, protect `prod`, merge main into prod and check **Publish SwVault release**. The job explicitly requests `contents: write` using GitHub's built-in token. Check that the release has `SwVault-Universal-<version>.zip`, its Setup EXE, `manifest.json`, `production.json` (`channel: prod`, `package: universal`), and `swvault-server.tar.gz`. Do not reuse a published version. The patch version derives from commit count since `version.txt` changed. Remove old `TEAM_JSON` / icon / preview variables only after the new workflow passes and production no longer needs old builds. Rotate any accidentally committed secret immediately.
 
-## One-time installation of updater scripts
+## One-time migration from 1.4
 
-Take verified backups of `.env`, team.json, custom logos, data, Gitea database and independent R2 CAD storage first. Ensure there are no active uploads. Upload the source ZIP to Linux and extract it into a temporary directory; never overwrite the live server wholesale. In the extracted repository root:
+Take verified independent backups of Gitea, configuration, data, R2 CAD objects, and local Windows work. Finish check-ins, pause new uploads, and preserve `.env`, team.json, custom logos, Cloudflare Tunnel and all live state. Verify the real server path. Do not run setup.sh, install.sh, or legacy `auto-update on` on this working deployment.
+
+Upload/extract the reviewed 1.5 source ZIP separately, then from its root:
 
 ```bash
-LIVE=/opt/swvault/server/linux
-sudo cp server/linux/{installer-r2-sync,enable-installer-r2-sync,production-release,production-web-update,enable-production-web-update}.sh "$LIVE/"
-cd "$LIVE"
-sudo chmod 755 {installer-r2-sync,enable-installer-r2-sync,production-release,production-web-update,enable-production-web-update}.sh
+sudo bash server/linux/bootstrap-universal-update.sh /opt/swvault/server/linux
+cd /opt/swvault/server/linux
 ```
 
-Keep or create `data/installer-r2-sync.env` (root owned, mode 600), following [installer R2 setup](INSTALLER-R2-NO-GITHUB-SECRETS.md). It must point to **your own trusted public GitHub repo** and **your own public installer bucket**. No GitHub PAT required. Credentials for the public installer R2 bucket stay in the root-owned local rclone config. The public releases must contain the correct team's installer. Use `sudo systemctl disable --now swvault-autoupdate.timer swvault-autoupdate.path` only if the old units exist; never enable that legacy updater on Cloudflare.
+The bootstrap pauses old timers, backs up the updater scripts and publishes the existing public-safe local team config. It does not overwrite Compose or CAD data. New fresh setups already publish client config via `write_team_json`; after editing team.json run `sudo bash ./swvault-admin.sh publish-client-config`. Place an optional local `team-icon.png` (PNG <=512x512 and <=128 KiB) beside team.json before publishing; new clients download it after confirming the host. Existing web logos are not replaced. Keep any legacy `previousVaultUrl` only in local team.json for existing clients, not public discovery. Confirm the advertised repository URL and workspace match your existing vault.
+
+Set or preserve root-owned `data/installer-r2-sync.env`. Default official repo is `silverace71/solidworks-vault`. For public installer R2 delivery see [R2 setup](INSTALLER-R2-NO-GITHUB-SECRETS.md). To serve installers locally instead, set `INSTALLER_DELIVERY=local`, `GITHUB_RELEASE_REPO=silverace71/solidworks-vault`, `INSTALLER_REQUIRED=false` (no installer bucket required). CAD storage is independent. Use `sudo chown root:root data/installer-r2-sync.env && sudo chmod 600 data/installer-r2-sync.env`. Enable no timers until the pilot succeeds.
 
 ```bash
 sudo bash ./production-web-update.sh --dry-run
 sudo bash ./production-web-update.sh
+curl -fsS http://127.0.0.1:3100/team-config | jq .
+```
+
+Verify web login, themes, search, permissions, and the HTTPS discovery endpoint `/swvault-invites/team-config`. Existing sessions may need sign-in again. Before advertising the installer, test an official release EXE on a backed-up existing 1.4 PC, plus a fresh Windows VM. Confirm existing workspace, account, locks and R2 uploads work; fresh users enter the vault hostname, then sign in or redeem invite. The installer preserves existing machine-local team settings and existing user data. Do not uninstall first. For a new vault, sign in as admin first to initialize the repository.
+
+```bash
 sudo bash ./installer-r2-sync.sh --dry-run
 sudo bash ./installer-r2-sync.sh
+curl -fsS http://127.0.0.1:3100/installer/latest | jq .
+```
+
+Confirm `DRY RUN PASS` for the intended new release, then successful publication and R2 delivery if configured. The installer sync verifies the universal package and checks onboarding before publishing. To enable hourly automatic checking after the pilot:
+
+```bash
 sudo bash ./enable-installer-r2-sync.sh
 sudo bash ./enable-production-web-update.sh
 systemctl list-timers 'swvault-*' --no-pager
 ```
 
-The web updater copies only `browser.py`, `invites.py`, and the standard web assets, preserving custom logos, `.env`, database, data and storage configuration. It backs up the old files, restarts invites and checks health. A restart invalidates web sessions; users sign in again. It does not update transfer-service image, compose or deployment scripts. Review and deploy those manually. Both timers check hourly with jitter; no rebuild request is sent to GitHub. The installer script verifies hashes, R2 readback, public URLs and range requests before advertising. If equal version is already published but missing in R2, use `sudo bash ./installer-r2-sync.sh --repair`; do not downgrade. Verify `X-SwVault-Installer-Source: r2` with a HEAD request (see PDF). If origin fallback occurs, check Worker route and env. The legacy Accounts update control may remain unavailable; manage these timers with systemd.
+The web updater copies only `browser.py`, `invites.py`, and standard web assets, preserving local logos, `.env`, database, data and storage configuration. It backs up the old files, restarts invites and checks health and discovery. It does not automatically update the transfer-service image, Compose, or deployment scripts. Both timers check hourly with jitter; no build requests to GitHub. Use `--repair` to reverify and republish an equal version when R2 delivery is broken. Disable timers for manual mode. Do not run the legacy auto-updater.
 
 ## Optional private preview offload
 
@@ -56,4 +70,4 @@ If web update is unhealthy, automatic rollback restores allowlisted files. If yo
 
 ## Multi-vault and n8n
 
-Each fork or deployment has its own team config and public release repo, local installer bucket and rclone credentials. The same scripts work with those values; do not send every team a LYNXFSAE-specific installer. n8n is optional for monitoring GitHub releases or Actions failures, Slack/email notifications, or creating review tasks. Do not put R2 or admin credentials in a public workflow. Native GitHub Actions and systemd provide the actual release/update engine; n8n must not bypass prod approvals or directly deploy unsigned changes.
+Each independent deployment uses the same official public release repository, its own local team configuration, and optionally its own public installer bucket and local rclone credentials. No fork required. n8n is optional for monitoring GitHub releases or Actions failures, Slack/email notifications, or creating review tasks. Do not put R2 or admin credentials in a public workflow. Native GitHub Actions and systemd provide the actual release/update engine; n8n must not bypass prod approvals or directly deploy unreviewed changes.

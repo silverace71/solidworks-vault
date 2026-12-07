@@ -1,3 +1,5 @@
+> Historical 1.4 guidance. For current universal installers and updating a live vault, see [production updates](production-updates.md). Do not follow old team-specific build instructions for 1.5.
+
 # SWVAULT installer delivery using Cloudflare R2
 
 This changes **installer ZIP/EXE delivery**, not the Gitea LFS CAD storage backend. It does not replace any server files.

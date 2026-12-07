@@ -56,8 +56,8 @@ WelcomeLabel2=This installs [name/ver] for the {#TeamName} vault: check-out, che
 WelcomeLabel2=This installs [name/ver]: check-out, check-in and history for SOLIDWORKS files.%n%nClose SOLIDWORKS before you continue.
 #endif
 FinishedHeadingLabel=SwVault is installed
-FinishedLabelNoIcons=First time on this PC? A SwVault window has opened: sign in, or choose "I'm new and have an invite" to make your account. Your team's files then download by themselves.%n%nOpen SOLIDWORKS afterwards: the SwVault tab and task pane are ready.
-FinishedLabel=First time on this PC? A SwVault window has opened: sign in, or choose "I'm new and have an invite" to make your account. Your team's files then download by themselves.%n%nOpen SOLIDWORKS afterwards: the SwVault tab and task pane are ready.
+FinishedLabelNoIcons=First time on this PC? A SwVault window has opened: enter your vault server address if asked, then sign in or choose "I'm new and have an invite" to make your account. Your team's files then download by themselves.%n%nOpen SOLIDWORKS afterwards: the SwVault tab and task pane are ready.
+FinishedLabel=First time on this PC? A SwVault window has opened: enter your vault server address if asked, then sign in or choose "I'm new and have an invite" to make your account. Your team's files then download by themselves.%n%nOpen SOLIDWORKS afterwards: the SwVault tab and task pane are ready.
 
 [InstallDelete]
 ; Replace bin\ and addin\ entirely so an old bundled Git, team.json or interop DLL doesn't linger.
@@ -172,6 +172,21 @@ begin
     Exit;
   end;
   StopSwVaultProcesses();
+#if TeamName == ""
+  { Preserve machine-local 1.4 configuration before [InstallDelete] replaces bin. }
+  if FileExists(ExpandConstant('{app}\bin\team.json')) then
+    if not FileCopy(ExpandConstant('{app}\bin\team.json'), ExpandConstant('{app}\team.json'), False) then
+    begin
+      Result := 'Could not preserve your existing team settings. Setup stopped.';
+      Exit;
+    end;
+  if FileExists(ExpandConstant('{app}\bin\team-icon.png')) then
+    if not FileCopy(ExpandConstant('{app}\bin\team-icon.png'), ExpandConstant('{app}\team-icon.png'), False) then
+    begin
+      Result := 'Could not preserve your existing team icon. Setup stopped.';
+      Exit;
+    end;
+#endif
 end;
 
 { "...-invite-K7QM-R3XT-9BWE.exe" (or "... (1).exe" after a second download) -> "K7QM-R3XT-9BWE". }

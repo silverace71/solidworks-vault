@@ -43,3 +43,6 @@ server/linux/invites/installer/
 
 # Non-secret CI placeholder only
 !server/linux/.env.ci
+
+# Server-local team branding
+server/linux/team-icon.png

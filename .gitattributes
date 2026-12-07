@@ -1,28 +1,18 @@
-# Default line endings
 * text=auto
-
-# Linux server and deployment scripts
-server/** text eol=lf
+server/** text=auto eol=lf
 *.sh text eol=lf
 *.py text eol=lf
-Dockerfile text eol=lf
-
-# Cloudflare Workers and web interface
 *.js text eol=lf
+*.mjs text eol=lf
 *.json text eol=lf
 *.html text eol=lf
 *.css text eol=lf
-
-# GitHub Actions and configuration
 *.yml text eol=lf
 *.yaml text eol=lf
-
-# Windows scripts
+Dockerfile text eol=lf
 *.ps1 text
 *.bat text eol=crlf
 *.cmd text eol=crlf
-
-# Binary files - never convert line endings
 *.dll binary
 *.exe binary
 *.png binary

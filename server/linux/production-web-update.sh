@@ -9,7 +9,7 @@ source "$SWVAULT_DIR/production-release.sh"
 config="$DATA_DIR/installer-r2-sync.env"
 [[ -f "$config" && "$(stat -c %u "$config")" == 0 && -z "$(find "$config" -perm /022 -print)" ]] || die 'Configure root-owned installer-r2-sync.env first'
 source "$config"
-repo="${GITHUB_RELEASE_REPO:-}"
+repo="${GITHUB_RELEASE_REPO:-silverace71/solidworks-vault}"
 mkdir -p "$DATA_DIR"
 exec 9>"$DATA_DIR/production-deploy.lock"
 flock -n 9 || exit 0
@@ -40,6 +40,7 @@ with tarfile.open(sys.argv[1], 'r:gz') as t:
         dest.write_bytes(t.extractfile(matches[0]).read())
 PY
 python3 -m py_compile "$work/stage/"*.py
+[[ -s "$DATA_DIR/invites/client-team.json" ]] || die "Publish local client configuration before deploying universal web release"
 if [[ "${1:-}" == --dry-run ]]; then say "Verified prod $version; no live changes"; exit 0; fi
 files=(browser.py invites.py web/index.html web/app.css web/app.js web/fuzzy.js web/icon.svg)
 backup="$DATA_DIR/web-rollback-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -55,7 +56,7 @@ for f in "${files[@]}"; do install -m 644 "$work/stage/$f" "$SWVAULT_DIR/invites
 compose restart invites
 healthy=false
 for i in $(seq 1 30); do
-    if curl -fsS -m 5 http://127.0.0.1:3100/health | jq -e '.ok == true' >/dev/null && curl -fsS -m 5 http://127.0.0.1:3100/swvault/ | grep -q 'SwVault Files'; then healthy=true; break; fi
+    if curl -fsS -m 5 http://127.0.0.1:3100/health | jq -e '.ok == true' >/dev/null && curl -fsS -m 5 http://127.0.0.1:3100/swvault/ | grep -q 'SwVault Files' && curl -fsS -m 5 http://127.0.0.1:3100/team-config | jq -e '.vaultUrl and .name and .localRoot' >/dev/null; then healthy=true; break; fi
     sleep 3
 done
 if [[ "$healthy" != true ]]; then rollback; die 'New web service failed health check'; fi

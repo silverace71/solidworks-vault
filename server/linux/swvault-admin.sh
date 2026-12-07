@@ -520,6 +520,7 @@ case "$cmd" in
     backup) require_setup; "$SWVAULT_DIR/../backup/backup-gitea.sh" "$SWVAULT_DIR" "$(env_get BACKUP_DIR)" ;;
     update) require_setup; cmd_update ;;
     auto-update) require_setup; cmd_auto_update "$@" ;;
+    publish-client-config) require_setup; publish_client_config; say "Published public-safe client configuration" ;;
     client-config) require_setup; write_team_json; say "Wrote $TEAM_FILE"; cat "$TEAM_FILE" ;;
     logs) require_setup; compose logs --tail 200 ${1:+"$1"} ;;
     *) warn "Unknown command '$cmd'"; usage 1 ;;

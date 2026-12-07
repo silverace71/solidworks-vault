@@ -14,17 +14,22 @@ config="$DATA_DIR/installer-r2-sync.env"
 [[ ! -n "$(find "$config" -perm /022 -print)" ]] || die 'Installer sync config must not be group/world writable'
 # shellcheck disable=SC1090
 source "$config"
-repo="${GITHUB_RELEASE_REPO:-}"
+repo="${GITHUB_RELEASE_REPO:-silverace71/solidworks-vault}"
+delivery="${INSTALLER_DELIVERY:-r2}"
+[[ "$delivery" == r2 || "$delivery" == local ]] || die "INSTALLER_DELIVERY must be r2 or local"
 bucket="${INSTALLER_R2_BUCKET:-swvault-installers}"
 public="${INSTALLER_R2_PUBLIC_BASE:-}"
 rclone_config="${INSTALLER_R2_RCLONE_CONFIG:-$DATA_DIR/r2-rclone.conf}"
 required="${INSTALLER_REQUIRED:-false}"
 [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die 'Set GITHUB_RELEASE_REPO=owner/repo (public repository)'
+if [[ "$delivery" == r2 ]]; then
 [[ "$bucket" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || die 'Invalid INSTALLER_R2_BUCKET'
 [[ "$public" =~ ^https://[A-Za-z0-9.-]+$ ]] || die 'Set INSTALLER_R2_PUBLIC_BASE=https://downloads.your-domain.example (without trailing slash)'
-[[ "$required" == true || "$required" == false ]] || die 'INSTALLER_REQUIRED must be true or false'
 [[ -r "$rclone_config" ]] || die "No readable rclone config: $rclone_config"
-for cmd in curl jq rclone sha256sum stat flock cmp python3; do command -v "$cmd" >/dev/null || die "Missing command: $cmd"; done
+command -v rclone >/dev/null || die "Missing rclone"
+fi
+[[ "$required" == true || "$required" == false ]] || die "INSTALLER_REQUIRED must be true or false"
+for cmd in curl jq sha256sum stat flock cmp python3; do command -v "$cmd" >/dev/null || die "Missing command: $cmd"; done
 [[ -f ./swvault-admin.sh ]] || die 'Expected swvault-admin.sh alongside this script'
 [[ $# -le 1 && ( $# -eq 0 || "$1" == '--dry-run' || "$1" == '--repair' ) ]] || die 'Usage: sudo ./installer-r2-sync.sh [--dry-run|--repair]'
 dry_run=false; [[ "${1:-}" == --dry-run ]] && dry_run=true
@@ -71,7 +76,7 @@ jq -e --arg version "$version" '.schema == 1 and .version == $version and (.zip.
     || die 'Invalid release manifest schema or version'
 zip="$(jq -r .zip.file "$work/manifest.json")"
 setup="$(jq -r .setup.file "$work/manifest.json")"
-[[ "$zip" =~ ^SwVault-[A-Za-z0-9_-]+-[0-9]+\.[0-9]+\.[0-9]+\.zip$ && "$zip" == *"-$version.zip" ]] || die 'Unsafe or unexpected ZIP asset filename'
+[[ "$zip" =~ ^SwVault-Universal-[0-9]+\.[0-9]+\.[0-9]+\.zip$ && "$zip" == *"-$version.zip" ]] || die 'Unsafe or unexpected ZIP asset filename'
 [[ "$setup" == "${zip%.zip}-Setup.exe" ]] || die 'Setup EXE does not match the ZIP team/version name'
 for kind in zip setup; do
     if [[ "$kind" == zip ]]; then file="$zip"; else file="$setup"; fi
@@ -90,25 +95,24 @@ for kind in zip setup; do
         [[ "$(head -c 2 "$work/$file")" == MZ ]] || die 'Installer EXE does not have the MZ signature'
     fi
 done
-# Ensure embedded ZIP version matches tag/manifest too.
-python3 - "$work/$zip" "$version" "$TEAM_FILE" <<'PY'
+# Ensure this is the universal ZIP and the new web service has onboarding configured.
+python3 - "$work/$zip" "$version" <<'PY_CHECK'
 import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     pkg = json.loads(z.read('swvault-package.json').decode('utf-8-sig'))
-    packaged_team = json.loads(z.read('bin/team.json').decode('utf-8-sig'))
-with open(sys.argv[3], encoding='utf-8-sig') as f:
-    live_team = json.load(f)
-if not packaged_team.get('vaultUrl') or packaged_team['vaultUrl'].rstrip('/').lower() != live_team.get('vaultUrl','').rstrip('/').lower():
-    raise SystemExit('Installer targets another vault; configure TEAM_JSON for this deployment')
+    if any(n.lower().replace('\\', '/').split('/')[-1] in ('team.json', 'team-icon.png') for n in z.namelist()):
+        raise SystemExit('Not a universal installer')
 if pkg.get('version') != sys.argv[2]:
     raise SystemExit('Installer ZIP contains a different version than the manifest')
-PY
+PY_CHECK
+curl -fsS --max-time 20 http://127.0.0.1:3100/team-config | jq -e '.vaultUrl and .name and .localRoot' >/dev/null || die 'Deploy web update and publish client config before installer sync'
 
 if [[ "$dry_run" == true ]]; then
     say "DRY RUN PASS: Verified $version from GitHub, no R2 files or client metadata changed."
     exit 0
 fi
 
+if [[ "$delivery" == r2 ]]; then
 say "Uploading verified $version installers to R2 $bucket"
 rclone --config "$rclone_config" lsf "r2:$bucket" --max-depth 1 >/dev/null || die "R2 credentials cannot access $bucket; configure bucket-scoped installer credentials on Linux"
 for file in "$zip" "$setup" manifest.json; do
@@ -132,7 +136,8 @@ for file in "$zip" "$setup" manifest.json; do
     fi
 done
 
-say "R2 public URLs verified; now publishing $version into the existing local SWVAULT update service"
+fi
+say "Verified $version; publishing to local SWVAULT update service (delivery=$delivery)"
 args=(--setup "$work/$setup" --notes "Published from verified GitHub release $repo v$version")
 [[ "$required" == true ]] && args+=(--required)
 bash "$SWVAULT_DIR/swvault-admin.sh" publish-installer "$work/$zip" "${args[@]}" \
@@ -140,4 +145,4 @@ bash "$SWVAULT_DIR/swvault-admin.sh" publish-installer "$work/$zip" "${args[@]}"
 meta="$(curl -fSsS --max-time 20 'http://127.0.0.1:3100/installer/latest')" || die 'Local publication did not respond'
 [[ "$(jq -r '.version' <<<"$meta")" == "$version" ]] || die 'Local installer version mismatch after publishing'
 [[ "$(jq -r '.sha256' <<<"$meta")" == "$(jq -r '.zip.sha256' "$work/manifest.json")" ]] || die 'Published ZIP hash does not match R2 manifest'
-say "SUCCESS: $version is in R2, downloadable, and advertised to existing SWVAULT clients."
+say "SUCCESS: $version is advertised to existing SWVAULT clients (delivery=$delivery)."

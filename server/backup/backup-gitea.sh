@@ -27,7 +27,7 @@ fi
 # state (keeps the same https://... address after a restore), admin token, team.json. Small.
 config=()
 # data/invites/*.json: invites, member/lead profiles, projects/subsystems and their REs, which review emails went out (not the installer zip).
-for f in .env .env.r2.production team.json data/admin-token data/admin-credentials.txt data/cloudflare/tunnel-token data/tailscale data/r2-rclone.conf data/r2-transfer/transfers.db data/invites/invites.json data/invites/people.json data/invites/review-emails.json data/invites/subsystems.json; do
+for f in .env .env.r2.production team.json data/admin-token data/admin-credentials.txt data/cloudflare/tunnel-token data/tailscale data/r2-rclone.conf data/r2-transfer/transfers.db data/invites/invites.json data/invites/people.json data/invites/review-emails.json data/invites/subsystems.json data/invites/client-team.json data/invites/client-team-icon.png team-icon.png data/installer-r2-sync.env data/r2-installer-rclone.conf data/production-web-version; do
   if [[ -e "$COMPOSE_DIR/$f" ]]; then config+=("$f"); fi
 done
 if ((${#config[@]} > 0)); then

@@ -1,3 +1,5 @@
+> Current universal 1.5: use `prod`; after fresh setup, follow [production updates](production-updates.md) to publish the universal installer and enable timers. This page describes the original 1.4 migration wizard; do not run it on a working vault.
+
 # SWVAULT 1.4 — one-line fresh-VM deployment
 
 **Scope:** NEW Ubuntu/Debian Linux VM only. Original SWVAULT 1.2.9 VM remains untouched until you deliberately run the optional old-VM export helper. These files extend the 1.4 source snapshot provided previously. Review the patch/diff before merging into your public GitHub repository.
@@ -12,20 +14,20 @@ Upload the patch ZIP *with paths preserved* to `https://github.com/silverace71/s
 - `tools/old-vm-export.sh` (optional, copy to the ORIGINAL 1.2.9 VM)
 - the guides in `docs/`
 
-**The one-liner below will return 404 until `install.sh` is actually committed to the repository's `main` branch.** If using a different default branch, change `main` in the URL. The live public GitHub repository was not accessible to the authoring environment for comparison, so review the patch against your current HEAD before merging; the installer refuses to run if expected 1.4 files are absent.
+**The one-liner below will return 404 until `install.sh` is actually committed to the repository's `prod` branch.** If using a different default branch, change `main` in the URL. The live public GitHub repository was not accessible to the authoring environment for comparison, so review the patch against your current HEAD before merging; the installer refuses to run if expected 1.4 files are absent.
 
 ## One line to paste into a terminal on the NEW VM
 
 ```bash
-curl -fsSLo /tmp/swvault-install.sh https://raw.githubusercontent.com/silverace71/solidworks-vault/main/install.sh && sudo bash /tmp/swvault-install.sh
+curl -fsSLo /tmp/swvault-install.sh https://raw.githubusercontent.com/silverace71/solidworks-vault/prod/install.sh && sudo bash /tmp/swvault-install.sh
 ```
 
-This downloads a script over HTTPS, then runs it with root privileges. Review the file in GitHub first, preferably pin to a reviewed commit rather than always trusting `main`. The script also shows the exact cloned commit and requires its final eight hexadecimal characters before deploying.
+This downloads a script over HTTPS, then runs it with root privileges. Review the file in GitHub first, preferably pin to a reviewed commit rather than always trusting `prod`. The script also shows the exact cloned commit and requires its final eight hexadecimal characters before deploying.
 
 Dry run (still prompts for all values, but makes no SWVAULT deployment changes):
 
 ```bash
-curl -fsSLo /tmp/swvault-install.sh https://raw.githubusercontent.com/silverace71/solidworks-vault/main/install.sh && sudo bash /tmp/swvault-install.sh --dry-run
+curl -fsSLo /tmp/swvault-install.sh https://raw.githubusercontent.com/silverace71/solidworks-vault/prod/install.sh && sudo bash /tmp/swvault-install.sh --dry-run
 ```
 
 Use the **same one-liner after an interruption**. When saved wizard state exists, it offers:

@@ -43,6 +43,85 @@ public sealed class TeamConfig
     /// <summary>Download every file right after the first sign-in.</summary>
     public bool DownloadAllOnJoin { get; set; } = true;
 
+    public static string UserConfigPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SwVault", FileName);
+
+    /// <summary>Fetch the public configuration from the user-selected HTTPS origin, before sending any credentials.</summary>
+    public static async Task<TeamConfig> DiscoverAsync(string address, CancellationToken ct = default)
+    {
+        if (!address.Contains("://")) address = "https://" + address;
+        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var origin) || origin.Scheme != Uri.UriSchemeHttps ||
+            origin.UserInfo.Length != 0 || origin.Query.Length != 0 || origin.Fragment.Length != 0)
+            throw new ArgumentException("Enter your team's HTTPS vault server address.");
+        var data = await ReadPublicBytesAsync(new Uri(origin.GetLeftPart(UriPartial.Authority) + "/swvault-invites/team-config"), 65536, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        return ParseDiscovery(origin, Encoding.UTF8.GetString(data));
+    }
+
+    private static async Task<byte[]> ReadPublicBytesAsync(Uri url, int limit, TimeSpan timeout, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(timeout);
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = timeout };
+        using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[4096];
+        int count;
+        while ((count = await stream.ReadAsync(chunk.AsMemory(), deadline.Token).ConfigureAwait(false)) != 0)
+        {
+            if (buffer.Length + count > limit) throw new InvalidDataException("Server response is too large.");
+            buffer.Write(chunk, 0, count);
+        }
+        return buffer.ToArray();
+    }
+
+    public static string UserIconPath => Path.Combine(Path.GetDirectoryName(UserConfigPath)!, "team-icon.png");
+
+    /// <summary>Optional branding; failure never prevents sign-in. Called only after the user confirms the server.</summary>
+    public async Task TryFetchIconAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var origin = new Uri(VaultUrl);
+            var bytes = await ReadPublicBytesAsync(new Uri(origin.GetLeftPart(UriPartial.Authority) + "/swvault-invites/team-icon"), 128 * 1024, TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+            if (bytes.Length < 24 || !bytes.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ||
+                Encoding.ASCII.GetString(bytes, 12, 4) != "IHDR") return;
+            var width = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(16, 4));
+            var height = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(20, 4));
+            if (width is < 1 or > 512 || height is < 1 or > 512) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(UserIconPath)!);
+            File.WriteAllBytes(UserIconPath + ".tmp", bytes);
+            File.Move(UserIconPath + ".tmp", UserIconPath, overwrite: true);
+        }
+        catch (Exception) { /* optional branding */ }
+    }
+
+    internal static TeamConfig ParseDiscovery(Uri origin, string json)
+    {
+        var team = Json.Deserialize<TeamConfig>(json) ?? throw new InvalidDataException("Missing team configuration.");
+        if (!Uri.TryCreate(team.VaultUrl, UriKind.Absolute, out var vault) || vault.Scheme != Uri.UriSchemeHttps ||
+            vault.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority) || vault.UserInfo.Length != 0 ||
+            vault.Query.Length != 0 || vault.Fragment.Length != 0 || !vault.AbsolutePath.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The server advertised an invalid or different vault address.");
+        if (string.IsNullOrWhiteSpace(team.Name) || string.IsNullOrWhiteSpace(team.LocalRoot) || !Path.IsPathFullyQualified(team.LocalRoot) ||
+            team.LocalRoot.StartsWith(@"\\", StringComparison.Ordinal) ||
+            Path.GetFullPath(team.LocalRoot).TrimEnd('\\') == Path.GetPathRoot(team.LocalRoot)?.TrimEnd('\\'))
+            throw new InvalidDataException("The server advertised an invalid local workspace.");
+        // Discovery must never silently arm an old-host migration or alternate upload host.
+        team.PreviousVaultUrl = null;
+        team.LfsUploadOrigin = null;
+        team.InviteCode = null;
+        return team;
+    }
+
+    public void SaveForCurrentUser()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(UserConfigPath)!);
+        var temp = UserConfigPath + ".tmp";
+        File.WriteAllText(temp, Json.Serialize(this));
+        File.Move(temp, UserConfigPath, overwrite: true);
+    }
+
     /// <summary>team.json next to the program, one folder up (package root), or in %ProgramData%\SwVault.</summary>
     public static TeamConfig? Load()
     {
@@ -51,6 +130,7 @@ public sealed class TeamConfig
             Path.Combine(AppContext.BaseDirectory, FileName),
             Path.Combine(AppContext.BaseDirectory, "..", FileName),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SwVault", FileName),
+            UserConfigPath,
         };
         foreach (var path in candidates)
         {

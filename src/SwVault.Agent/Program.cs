@@ -26,6 +26,21 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
+        if (profile.Name == "default")
+        {
+            try
+            {
+                if (profile.LoadRegistrations().Count == 0 && TeamConfig.Load() == null)
+                {
+                    using var connect = new ConnectTeamForm();
+                    connect.ShowDialog();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Could not load your team configuration: " + ex.Message, "SwVault");
+            }
+        }
         using var agent = new AgentHost(profile);
         Application.ThreadException += (_, e) => agent.Log.Error("UI thread exception", e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => agent.Log.Error("Unhandled exception", e.ExceptionObject as Exception);

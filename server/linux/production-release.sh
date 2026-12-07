@@ -14,7 +14,7 @@ select_production_release() {
     url="$(jq -r '.assets[] | select(.name == "production.json") | .browser_download_url' "$work/release.json")"
     [[ "$url" == "https://github.com/$repo/releases/download/v$version/production.json" ]] || die 'Unexpected production manifest URL'
     curl -fSsL --retry 2 --max-time 60 "$url" -o "$work/production.json" || die 'Could not fetch production manifest'
-    jq -e --arg v "$version" '.schema == 1 and .channel == "prod" and .version == $v and (.commit | test("^[0-9a-f]{40}$")) and (.serverSha256 | test("^[0-9a-f]{64}$"))' "$work/production.json" >/dev/null || die 'Invalid production manifest'
+    jq -e --arg v "$version" '.schema == 1 and .channel == "prod" and .package == "universal" and .version == $v and (.commit | test("^[0-9a-f]{40}$")) and (.serverSha256 | test("^[0-9a-f]{64}$"))' "$work/production.json" >/dev/null || die 'Invalid production manifest'
     commit="$(jq -r .commit "$work/production.json")"
     [[ "$(jq -r .target_commitish "$work/release.json")" == "$commit" ]] || die 'Release commit does not match manifest'
     # Check the actual tag and current prod ancestry (also rejects accidentally tagged main builds).

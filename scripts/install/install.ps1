@@ -161,6 +161,13 @@ if ($isAdmin) {
             # A whole new folder (not copied over the old one), so an old bundled Git or team.json doesn't linger.
             Copy-Item (Join-Path $here $name) (Join-Path $Target "$name.new") -Recurse -Force
         }
+        # A universal update must keep the existing machine's team configuration and branding.
+        if (-not (Test-Path (Join-Path $Target 'bin.new\team.json'))) {
+            foreach ($file in 'team.json', 'team-icon.png') {
+                $oldFile = Join-Path $Target "bin\$file"
+                if (Test-Path $oldFile) { Copy-Item $oldFile (Join-Path $Target "bin.new\$file") -Force }
+            }
+        }
         # Anything still running from the old bin (a stray git or swvault) would block the swap.
         $oldBin = (Join-Path $Target 'bin') + '\'
         Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($oldBin, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {
@@ -304,7 +311,7 @@ if (Test-Path $team) {
     Write-Host "A SwVault window is open: sign in, or (new here) choose a user name and password with your invite. Your $name files then start downloading."
     Write-Host 'Then open SOLIDWORKS: the SwVault tab and task pane are ready.'
 } else {
-    Write-Host 'Next: click the SwVault tray icon > Vaults... and connect with the URL, user name and token from your admin.'
+    Write-Host 'Next: enter the HTTPS vault server address provided by your administrator, then sign in.'
     Write-Host 'Then open SOLIDWORKS: the SwVault tab and task pane are ready.'
 }
 Read-Host 'Press Enter to close'

@@ -74,6 +74,7 @@ import secrets
 import shutil
 import smtplib
 import ssl
+import struct
 import sys
 import threading
 import time
@@ -87,6 +88,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import browser
+from urllib.parse import urlsplit
 
 GITEA = os.environ.get("GITEA_URL", "http://127.0.0.1:3000").rstrip("/")
 ORG = os.environ["ORG"]
@@ -1129,6 +1131,42 @@ def latest_installer():
     return HTTPStatus.OK, {k: meta.get(k) for k in ("version", "sha256", "size", "published", "required", "notes")}
 
 
+def public_team_config():
+    """Only explicit public fields; never serve a raw private config or infer from Host."""
+    try:
+        with open(os.path.join(STATE_DIR, "client-team.json"), encoding="utf-8-sig") as f:
+            config = json.load(f)
+        if not isinstance(config, dict):
+            raise ValueError("not an object")
+        url = urlsplit(config.get("vaultUrl", ""))
+        if (url.scheme != "https" or not url.hostname or url.username or url.password or
+                url.query or url.fragment or url.path.rstrip("/") != f"/{ORG}/{REPO}.git"):
+            raise ValueError("unexpected vault URL")
+        fields = ("name", "vaultUrl", "localRoot", "admin", "solidworksVersion",
+                  "downloadAllOnJoin", "directR2Uploads")
+        result = {k: config[k] for k in fields if k in config and
+                  (isinstance(config[k], bool) if k in ("downloadAllOnJoin", "directR2Uploads") else isinstance(config[k], str))}
+        if not isinstance(result.get("name"), str) or not isinstance(result.get("localRoot"), str):
+            raise ValueError("missing team name or workspace")
+        return HTTPStatus.OK, result
+    except (OSError, ValueError, TypeError, AttributeError):
+        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Ask your administrator to publish the local client configuration.")
+
+
+def public_team_icon():
+    try:
+        with open(os.path.join(STATE_DIR, "client-team-icon.png"), "rb") as f:
+            data = f.read(128 * 1024 + 1)
+        if not (24 <= len(data) <= 128 * 1024 and data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR"):
+            raise ValueError("not a small PNG")
+        width, height = struct.unpack(">II", data[16:24])
+        if not (1 <= width <= 512 and 1 <= height <= 512):
+            raise ValueError("icon too large")
+        return data
+    except (OSError, ValueError):
+        raise ApiError(HTTPStatus.NOT_FOUND, "No team icon is configured.")
+
+
 def join_page(code):
     """What an invite link shows in a browser: the setup steps and a download button."""
     meta = load(INSTALLER_META, {})
@@ -1152,7 +1190,12 @@ def join_page(code):
     else:
         run = ("Right-click the downloaded zip and choose <b>Extract All</b> (keep the folder name), then "
                "double-click <b>Install SwVault.cmd</b> in the extracted folder. Approve the administrator prompt.")
-    account = ["choose <b>I'm new and have an invite</b>"]
+    account = ["if asked, enter your vault server address shown below; then choose <b>I'm new and have an invite</b>"]
+    try:
+        _, client_config = public_team_config()
+        vault_address = html.escape(client_config["vaultUrl"].split("/", 3)[0] + "//" + client_config["vaultUrl"].split("/", 3)[2])
+    except ApiError:
+        vault_address = "Ask your administrator for the vault server address"
     if dashed:
         account.append(f"the invite code is filled in for you (it is <code>{dashed}</code>)")
     if EMAIL_DOMAINS:
@@ -1192,6 +1235,7 @@ footer {{ margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--line)
 <a class="button" href="{link}">Download SwVault {version}</a>
 <p class="meta">For Windows 10 or 11 with SOLIDWORKS. {megabytes} MB.</p>
 <h2>Set it up</h2>
+<p>Vault server: <code>{vault_address}</code></p>
 <ol>
 <li>Close SOLIDWORKS.</li>
 <li>{run}</li>
@@ -1294,6 +1338,18 @@ class Handler(BaseHTTPRequestHandler):
                 return browser.handle(self, method, route)
             if method == "GET" and route == "/health":
                 result = (HTTPStatus.OK, {"ok": True, "emailDomains": EMAIL_DOMAINS, "emailConfigured": bool(SMTP_HOST)})
+            elif method == "GET" and route == "/team-config":
+                result = public_team_config()
+            elif method == "GET" and route == "/team-icon":
+                data = public_team_icon()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             elif method == "GET" and route.startswith("/invite/"):
                 result = describe_invite(route[len("/invite/"):])
             elif method == "POST" and route == "/verify":

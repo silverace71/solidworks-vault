@@ -23,8 +23,8 @@ def artifact_info(path: Path):
 def build_manifest(directory: Path, version: str):
     if not re.fullmatch(r'\d+\.\d+\.\d+', version):
         raise ValueError('Version must be MAJOR.MINOR.PATCH')
-    zip_files = list(directory.glob(f'SwVault-*-{version}.zip'))
-    setup_files = list(directory.glob(f'SwVault-*-{version}-Setup.exe'))
+    zip_files = list(directory.glob(f'SwVault-Universal-{version}.zip'))
+    setup_files = list(directory.glob(f'SwVault-Universal-{version}-Setup.exe'))
     if len(zip_files) != 1 or len(setup_files) != 1:
         raise ValueError(f'Expected exactly one matching zip and setup for {version}; found {zip_files} and {setup_files}')
     zip_path, setup_path = zip_files[0], setup_files[0]
@@ -36,6 +36,8 @@ def build_manifest(directory: Path, version: str):
         raise ValueError('Setup EXE does not begin with an MZ header')
     with zipfile.ZipFile(zip_path) as z:
         package = json.loads(z.read('swvault-package.json').decode('utf-8-sig'))
+        if any(n.lower().replace('\\', '/').endswith(('/team.json', '/team-icon.png')) or n.lower() in ('team.json', 'team-icon.png') for n in z.namelist()):
+            raise ValueError('Universal release must not contain team-specific configuration or logo')
     if package.get('version') != version:
         raise ValueError(f'ZIP embedded version is {package.get("version")!r}, expected {version}')
     return {'schema': 1, 'version': version, 'zip': artifact_info(zip_path), 'setup': artifact_info(setup_path)}

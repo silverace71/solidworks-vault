@@ -113,4 +113,24 @@ write_team_json() {
          + (if $previous == "" then {} else {previousVaultUrl: $previous} end)
          + (if $upload == "" then {} else {lfsUploadOrigin: $upload} end)
          + {directR2Uploads: true}' > "$TEAM_FILE"
+    publish_client_config
+}
+
+# Public onboarding config is separate from local credentials and legacy migration hints.
+publish_client_config() {
+    [[ -f "$TEAM_FILE" ]] || die "Missing local team.json; generate it with client-config first"
+    mkdir -p "$DATA_DIR/invites"
+    local tmp
+    tmp="$(mktemp "$DATA_DIR/invites/.client-team.XXXXXX")"
+    if ! jq -e '{name, vaultUrl, localRoot, admin, solidworksVersion, downloadAllOnJoin, directR2Uploads}
+        | with_entries(select(.value != null))
+        | select((.name|type)=="string" and (.vaultUrl|type)=="string" and (.localRoot|type)=="string")' "$TEAM_FILE" > "$tmp"; then
+        rm -f "$tmp"; die 'Invalid local team.json'
+    fi
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$DATA_DIR/invites/client-team.json"
+    # Optional server-local branding; no GitHub image variable needed.
+    if [[ -f "$SWVAULT_DIR/team-icon.png" ]]; then
+        install -m 644 "$SWVAULT_DIR/team-icon.png" "$DATA_DIR/invites/client-team-icon.png"
+    fi
 }

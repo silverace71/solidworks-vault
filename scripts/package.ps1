@@ -60,8 +60,8 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version must look like 1.2.3
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
-$stage = Join-Path $repo "dist\SwVault-$Version"
-$zip = Join-Path $repo "dist\SwVault-$Version.zip"
+$stage = Join-Path $repo "dist\SwVault-Universal-$Version"
+$zip = Join-Path $repo "dist\SwVault-Universal-$Version.zip"
 if ($TeamConfig) {
     $teamName = ((Get-Content $TeamConfig -Raw | ConvertFrom-Json).name -replace '[^A-Za-z0-9_-]', '')
     if ($teamName) {
