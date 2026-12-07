@@ -24,6 +24,7 @@ if [[ "$version" == "$current" || "$(printf '%s\n%s\n' "$current" "$version" | s
 url="$(jq -r '.assets[] | select(.name == "swvault-server.tar.gz") | .browser_download_url' "$work/release.json")"
 [[ "$url" == "https://github.com/$repo/releases/download/v$version/swvault-server.tar.gz" ]] || die 'Missing production server archive'
 curl -fSsL --retry 2 --max-time 300 "$url" -o "$work/server.tar.gz"
+[[ "$(stat -c %s "$work/server.tar.gz")" == "$(jq -r .serverSize "$work/production.json")" ]] || die 'Server archive size mismatch'
 [[ "$(sha256sum "$work/server.tar.gz" | cut -d' ' -f1)" == "$(jq -r .serverSha256 "$work/production.json")" ]] || die 'Server archive checksum mismatch'
 # Only extract explicitly known regular files; no traversal, symlink or permissions from archive.
 python3 - "$work/server.tar.gz" "$work/stage" <<'PY'

@@ -48,7 +48,7 @@ if ! select_production_release "$repo" "$work"; then
 fi
 version="$(jq -r '.tag_name // ""' "$work/release.json")"
 if [[ -z "$version" ]]; then
-    say 'No public installer release with manifest found in the newest 30 releases; nothing to sync.'
+    say 'No public universal installer release found in the newest 30 releases; nothing to sync.'
     exit 0
 fi
 version="${version#v}"
@@ -66,14 +66,8 @@ if [[ "$(printf '%s\n%s\n' "$version" "$current" | sort -V | tail -n 1)" != "$ve
     exit 0
 fi
 
-# For consistency with the release workflow, require a manifest with checked hashes.
-manifest_url="$(jq -r '.assets[]? | select(.name=="manifest.json") | .browser_download_url' "$work/release.json" | head -n 1)"
-[[ "$manifest_url" == "https://github.com/$repo/releases/download/v$version/manifest.json" ]] \
-    || die 'Release missing manifest.json from matching public GitHub release. Refusing unverified installer.'
-curl -fSsL --retry 3 --connect-timeout 15 --max-time 120 "$manifest_url" -o "$work/manifest.json" \
-    || die 'Failed to download release manifest'
-jq -e --arg version "$version" '.schema == 1 and .version == $version and (.zip.file | type == "string") and (.setup.file | type == "string")' "$work/manifest.json" >/dev/null \
-    || die 'Invalid release manifest schema or version'
+# The production selector generated manifest.json from verified GitHub API digests.
+# Keep this internal manifest for R2 and older clients; it is not a GitHub asset.
 zip="$(jq -r .zip.file "$work/manifest.json")"
 setup="$(jq -r .setup.file "$work/manifest.json")"
 [[ "$zip" =~ ^SwVault-Universal-[0-9]+\.[0-9]+\.[0-9]+\.zip$ && "$zip" == *"-$version.zip" ]] || die 'Unsafe or unexpected ZIP asset filename'
@@ -132,7 +126,7 @@ for file in "$zip" "$setup" manifest.json; do
         cmp -s "$work/public-first" "$work/local-first" || die "Public R2 content mismatch for $file"
     else
         curl -fSsL --retry 3 --max-time 120 "$url" -o "$work/public-manifest.json" || die 'Public manifest request failed'
-        cmp -s "$work/manifest.json" "$work/public-manifest.json" || die 'Public manifest differs from verified GitHub manifest'
+        cmp -s "$work/manifest.json" "$work/public-manifest.json" || die 'Public manifest differs from locally generated verified manifest'
     fi
 done
 

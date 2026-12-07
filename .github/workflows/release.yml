@@ -3,8 +3,8 @@
 # server owner's R2 installer bucket and then updates client metadata. This deliberately
 # does NOT enable the older Cloudflare-incompatible server-file updater.
 #
-# Version: version.txt holds MAJOR.MINOR; the last number is the count of commits since that file
-# last changed. For a new minor or major version, edit version.txt (the count starts again at 0).
+# Version: use an exact MAJOR.MINOR.PATCH commit subject on prod, or enter a version
+# in Run workflow on prod. Ordinary commits do not publish. version.txt is not used.
 #
 # Universal release: no team variables; server supplies its own configuration.
 # No repository R2 credentials or GitHub personal access token are needed.
@@ -15,8 +15,13 @@ on:
   push:
     branches: [prod]
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Exact release version (e.g. 1.5.1); select prod as the branch'
+        required: true
+        type: string
 
-# Build, test, and publish GitHub release assets plus a SHA-256 manifest.
+# Build and validate three public software assets; keep manifest internal to CI.
 # The installer-only Linux timer subsequently verifies and mirrors the public release
 # to R2 before advertising it to older clients. Every production release carries an installer and server snapshot.
 permissions:
@@ -39,50 +44,56 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Test installer download Worker (offline)
-        run: node .github/cloudflare/worker.test.mjs
       - id: plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          base="$(tr -d ' \r\n' < version.txt)"
-          [[ "$base" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::version.txt must hold MAJOR.MINOR, e.g. 1.2 (got '$base')"; exit 1; }
-          since="$(git log -1 --format=%H -- version.txt)"
-          version="$base.$(git rev-list --count "$since..HEAD")"
-          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
-          release=true; client=true; server=true
-          if [[ -n "$previous" ]]; then
-            # What ends up on people's PCs, and what ends up on the server. Docs and tests alone release nothing.
-            git diff --quiet "$previous" HEAD -- src scripts lib Directory.Build.props Directory.Packages.props version.txt && client=false
-            git diff --quiet "$previous" HEAD -- server .github/workflows/release.yml .github/scripts .github/cloudflare && server=false
-            if [[ "$client" == false && "$server" == false ]]; then release=false; fi
+          # Only a deliberate version request publishes. Read the checked-out commit,
+          # not arbitrary earlier commits in a batch or PR. Never evaluate its text.
+          version_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            version="$REQUESTED_VERSION"
+            [[ "$version" =~ $version_re ]] || { echo 'Enter a version such as 1.5.1 (no v prefix or leading zeros).' >&2; exit 1; }
+          else
+            subject="$(git log -1 --format=%s HEAD)"
+            if [[ ! "$subject" =~ $version_re ]]; then
+              printf 'release=false\nclient=false\nserver=false\n' >> "$GITHUB_OUTPUT"
+              echo 'No explicit release version in the prod commit subject. Use Run workflow or an exact version commit title.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            version="$subject"
           fi
-          retry=false
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || { echo 'Unexpected checkout commit' >&2; exit 1; }
+          # Compare against all stable version tags, not just the nearest ancestor.
+          latest="$(git tag --list 'v*' | sed -nE 's/^v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/\1/p' | sort -V | tail -n 1)"
+          if [[ -n "$latest" && "$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n 1)" != "$version" ]]; then
+            echo "Refusing to publish $version below existing tag v$latest" >&2; exit 1
+          fi
           if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
-            [[ "$(git rev-list -n 1 "v$version")" == "$GITHUB_SHA" ]] || { echo 'Version tag points to another commit' >&2; exit 1; }
-            if gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' > release-draft.txt 2>/dev/null && [[ "$(cat release-draft.txt)" == false ]]; then
+            [[ "$(git rev-list -n 1 "v$version")" == "$GITHUB_SHA" ]] || { echo 'Version tag points to another commit; choose a new version.' >&2; exit 1; }
+          fi
+          # List releases including drafts, and fail closed if GitHub is unavailable.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/swv-releases.json"
+          existing="$(jq -c --arg tag "v$version" '[.[][] | select(.tag_name == $tag)] | first // null' "$RUNNER_TEMP/swv-releases.json")"
+          release=true
+          if [[ "$existing" != null ]]; then
+            [[ "$(jq -r '.target_commitish' <<< "$existing")" == "$GITHUB_SHA" ]] || { echo 'Existing release targets another commit; choose a new version.' >&2; exit 1; }
+            if [[ "$(jq -r '.draft' <<< "$existing")" == false ]]; then
               release=false
-            else
-              release=true; retry=true
             fi
           fi
-          if [[ "$release" == true && "$retry" == false && -n "$previous" ]]; then
-            current_latest="${previous#v}"
-            max_version="$(printf '%s\n%s\n' "$current_latest" "$version" | sort -V | tail -n 1)"
-            if [[ "$max_version" != "$version" || "$current_latest" == "$version" ]]; then
-              echo "::error::Calculated $version is not newer than GitHub release $current_latest. Bump version.txt (e.g., 1.5) before publishing."
-              exit 1
-            fi
-          fi
-          if [[ "$release" != true ]]; then client=false; server=false; else client=true; server=true; fi
           {
             echo "version=$version"
             echo "release=$release"
-            echo "client=$client"
-            echo "server=$server"
+            echo "client=$release"
+            echo "server=$release"
           } >> "$GITHUB_OUTPUT"
-          echo "Version $version (previous release: ${previous:-none}); release: $release; installer: $client" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Requested version $version (highest existing tag: ${latest:-none}); release: $release" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Test installer download Worker (offline)
+        if: steps.plan.outputs.release == 'true'
+        run: node .github/cloudflare/worker.test.mjs
       - name: Notes
         if: steps.plan.outputs.release == 'true'
         run: |
@@ -133,8 +144,10 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { throw 'Inno Setup did not install.' }
       - name: Package
         shell: pwsh
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          .\scripts\package.ps1 -Version '${{ needs.plan.outputs.version }}'
+          .\scripts\package.ps1 -Version $env:VERSION
           if (-not (Get-ChildItem dist\*-Setup.exe)) { throw 'The setup wizard was not built.' }
       - uses: actions/upload-artifact@v4
         with:
@@ -166,7 +179,7 @@ jobs:
 
   release:
     needs: [plan, build, manifest]
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.manifest.result == 'success' || (needs.plan.outputs.client == 'false' && needs.manifest.result == 'skipped')) }}
+    if: ${{ needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.build.result == 'success' && needs.manifest.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -179,21 +192,45 @@ jobs:
         run: |
           set -euo pipefail
           ls -l
-          shopt -s nullglob
-          files=()
-          for file in swvault-server.tar.gz manifest.json *.zip *-Setup.exe; do
-            [[ ! -f "$file" ]] || files+=("$file")
+          files=("SwVault-Universal-$VERSION.zip" "SwVault-Universal-$VERSION-Setup.exe" swvault-server.tar.gz)
+          [[ -s manifest.json ]] || { echo 'Missing internal installer validation manifest' >&2; exit 1; }
+          for file in "${files[@]}"; do [[ -s "$file" ]] || { echo "Missing $file" >&2; exit 1; }; done
+          # Verify the downloaded CI artifacts against the validation job.
+          jq -e --arg v "$VERSION" '.schema == 1 and .version == $v and .zip.file == ("SwVault-Universal-" + $v + ".zip") and .setup.file == ("SwVault-Universal-" + $v + "-Setup.exe")' manifest.json >/dev/null
+          for kind in zip setup; do
+            file="$(jq -r --arg k "$kind" '.[$k].file' manifest.json)"
+            [[ "$(sha256sum "$file" | cut -d' ' -f1)" == "$(jq -r --arg k "$kind" '.[$k].sha256' manifest.json)" ]]
           done
-          [[ -f swvault-server.tar.gz && -f manifest.json ]] || { echo 'Missing required production assets' >&2; exit 1; }
-          [[ ${#files[@]} -eq 4 ]] || { echo 'Expected server, manifest, ZIP and EXE' >&2; exit 1; }
-          jq -n --arg version "$VERSION" --arg commit "$GITHUB_SHA" --arg sha "$(sha256sum swvault-server.tar.gz | cut -d' ' -f1)" \
-            '{schema:1,channel:"prod",package:"universal",version:$version,commit:$commit,serverSha256:$sha}' > production.json
-          files+=(production.json)
+          comparison="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...prod" --jq .status)"
+          [[ "$comparison" == identical || "$comparison" == ahead ]] || { echo 'Commit is no longer on prod' >&2; exit 1; }
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' > release-draft.txt 2>/dev/null; then
             [[ "$(cat release-draft.txt)" == true ]] || { echo 'Refusing to overwrite a published release' >&2; exit 1; }
+            [[ "$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq '.targetCommitish')" == "$GITHUB_SHA" ]] || { echo 'Draft targets another commit' >&2; exit 1; }
+            # Clean up only known legacy metadata assets on an unpublished draft.
+            old_assets="$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            for old in manifest.json production.json; do
+              if grep -Fxq "$old" <<< "$old_assets"; then
+                gh release delete-asset "v$VERSION" "$old" --repo "$GITHUB_REPOSITORY" --yes
+              fi
+            done
             gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
-            gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           else
             gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SwVault $VERSION" --notes-file notes.md --draft "${files[@]}"
-            gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           fi
+          # Confirm GitHub's SHA-256 and byte counts before making the draft public.
+          # The API can take a moment to populate digests; retry briefly, fail closed.
+          expected='[]'
+          for file in "${files[@]}"; do
+            expected="$(jq --arg n "$file" --arg d "sha256:$(sha256sum "$file" | cut -d' ' -f1)" --argjson s "$(stat -c %s "$file")" '. + [{name:$n,digest:$d,size:$s,state:"uploaded"}]' <<< "$expected")"
+          done
+          release_id="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -er --arg tag "v$VERSION" '[.[][] | select(.tag_name == $tag and .draft == true)] | if length == 1 then .[0].id else error("Expected one draft") end')"
+          verified=false
+          for attempt in 1 2 3 4 5; do
+            if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" > assets.json &&
+               jq -e --argjson expected "$expected" '([.[][] | {name,digest,size,state}] | sort_by(.name)) == ($expected | sort_by(.name))' assets.json >/dev/null; then
+              verified=true; break
+            fi
+            sleep 5
+          done
+          [[ "$verified" == true ]] || { echo 'GitHub assets or checksums do not match; leaving draft unpublished' >&2; exit 1; }
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest

@@ -127,7 +127,7 @@ One-time setup:
 
 After that:
 
-- **Versions number themselves.** `version.txt` holds `MAJOR.MINOR`; the third number counts the commits since that file last changed. Edit `version.txt` for a new minor or major version.
+- **Choose the release version.** Use an exact `MAJOR.MINOR.PATCH` commit title on prod or manually enter it in the production release workflow. Ordinary commits do not publish.
 - **Update now**: on the website, an admin opens **Accounts** and clicks **Check for updates now**; or on the server, `sudo ./swvault-admin.sh auto-update now`. It takes about 10 minutes when there is something to build.
 - **The server's own files update too**: `server/linux` (the website and team service, the admin scripts) and `server/backup` are copied from the release, and the team service restarts. If it doesn't come back, the old files are restored. `docker-compose.yml`, `tailscale-serve.json`, `.env` and `data/` are never touched.
 - A change to only docs or tests releases nothing; a change to only `server/` updates the server without offering everyone a new SwVault.
